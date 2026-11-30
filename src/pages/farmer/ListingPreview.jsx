@@ -241,7 +241,7 @@ export default function ListingPreview({ currentUser, onNavigate, navState }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-[#566861]">
               <div className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981]" />
-                <span>Zero commission deduction</span>
+                <span>0.25% flat platform fee (no middleman cut)</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981]" />

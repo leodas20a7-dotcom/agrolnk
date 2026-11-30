@@ -101,7 +101,7 @@ export default function FoodProcessorDashboard({ currentUser, onNavigate, navSta
         getFarmerOrders(user.id, user),
         getFarmerListings(user.id),
         getBuyerDeliveries(user.id),
-        getBuyerFinancingRequests(user.id),
+        getBuyerFinancingRequests(user.id, user),
       ]);
 
       setInboundOrders(inbound || []);

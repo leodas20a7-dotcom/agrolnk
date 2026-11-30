@@ -36,6 +36,7 @@ import { getFarmerOrders, updateOrderStatus } from '../../utils/orders';
 import { getDeliveryForOrder } from '../../utils/deliveries';
 import { getCurrentUser } from '../../utils/auth';
 import { showGlobalLoader, hideGlobalLoader } from '../../context/LoadingContext';
+import { toast } from '../../context/ToastContext';
 import { subscribeToCrossTabSync } from '../../utils/syncChannel';
 
 export default function FarmerOrders({ currentUser, onNavigate }) {
@@ -227,7 +228,10 @@ export default function FarmerOrders({ currentUser, onNavigate }) {
       selectedOrder.status === 'payment_verification_pending';
 
     if (isAwaitingEscrow) {
-      alert('Produce dispatch is locked until the buyer completes the Combined Crop + Freight Escrow deposit.');
+      toast.warning(
+        'Produce dispatch is locked until the buyer completes the Combined Crop + Freight Escrow deposit.',
+        { title: 'Escrow Deposit Required' }
+      );
       return;
     }
     setIsUpdating(true);

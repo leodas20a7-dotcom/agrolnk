@@ -147,30 +147,74 @@ export async function getFinancingRequests() {
   }, 3000);
 }
 
+const PLACEHOLDER_APPLICANT_IDS = new Set([
+  '',
+  'applicant_credit',
+  'farmer_applicant',
+  'buyer_applicant',
+]);
+
+function matchesFinancingRoleGroup(request, roleGroup) {
+  const appRole = String(request?.applicantRole || '').toLowerCase().trim();
+  const purpose = String(request?.purpose || '').toLowerCase().trim();
+
+  if (roleGroup === 'seller') {
+    return (
+      appRole === 'farmer' ||
+      appRole === 'fpo' ||
+      (appRole === 'food_processor' && purpose === 'working_capital')
+    );
+  }
+  if (roleGroup === 'buyer') {
+    return (
+      appRole === 'buyer' ||
+      (appRole === 'food_processor' && purpose !== 'working_capital')
+    );
+  }
+  return true;
+}
+
+function matchesFinancingOwner(request, ownerId, currentUser, genericNames) {
+  const userEmail = (currentUser?.email || '').toLowerCase().trim();
+  const userName = (currentUser?.name || '').toLowerCase().trim();
+  const uid = String(ownerId || currentUser?.id || '').trim();
+
+  if (!uid && !userEmail && !userName) return false;
+
+  const rawAppId = String(request?.applicantId || '').trim();
+  const appId = PLACEHOLDER_APPLICANT_IDS.has(rawAppId.toLowerCase()) ? '' : rawAppId;
+  const appName = (request?.applicantName || '').toLowerCase().trim();
+  const appEmail = (request?.applicantEmail || '').toLowerCase().trim();
+
+  const idMatch = Boolean(uid && appId && appId.toLowerCase() === uid.toLowerCase());
+  const emailMatch = Boolean(
+    userEmail && (appEmail === userEmail || (appId && appId.toLowerCase() === userEmail))
+  );
+  // Only fall back to name matching when the record lacks both ID and email
+  const hasRealIdentity = Boolean(appId || appEmail);
+  const nameMatch = Boolean(
+    !hasRealIdentity &&
+      userName &&
+      appName &&
+      !genericNames.includes(appName) &&
+      appName === userName
+  );
+
+  return idMatch || emailMatch || nameMatch;
+}
+
 /**
- * Get requests for a specific farmer
+ * Get requests for a specific farmer / FPO / seller-side food processor
  */
 export async function getFarmerFinancingRequests(farmerId, currentUser) {
   try {
     const all = await getFinancingRequests();
-    const userEmail = (currentUser?.email || '').toLowerCase().trim();
-    const userName = (currentUser?.name || '').toLowerCase().trim();
-    const uid = String(farmerId || currentUser?.id || '').trim();
-
-    if (!uid && !userEmail && !userName) return [];
-
-    return all.filter((r) => {
-      if (r.applicantRole !== 'farmer' && r.applicantRole !== 'fpo') return false;
-      const appId = String(r.applicantId || '').trim();
-      const appName = (r.applicantName || '').toLowerCase().trim();
-      const appEmail = (r.applicantEmail || '').toLowerCase().trim();
-
-      const idMatch = Boolean(uid && appId && appId.toLowerCase() === uid.toLowerCase());
-      const emailMatch = Boolean(userEmail && appEmail && (appEmail === userEmail || appId.toLowerCase() === userEmail));
-      const nameMatch = Boolean(userName && appName && !['farmer', 'verified producer', 'producer', 'user'].includes(appName) && appName === userName);
-
-      return idMatch || emailMatch || nameMatch;
-    });
+    const genericNames = ['farmer', 'verified producer', 'producer', 'user'];
+    return all.filter(
+      (r) =>
+        matchesFinancingRoleGroup(r, 'seller') &&
+        matchesFinancingOwner(r, farmerId, currentUser, genericNames)
+    );
   } catch (err) {
     console.error('Error in getFarmerFinancingRequests:', err);
     return [];
@@ -178,29 +222,17 @@ export async function getFarmerFinancingRequests(farmerId, currentUser) {
 }
 
 /**
- * Get requests for a specific buyer
+ * Get requests for a specific buyer / buyer-side food processor
  */
 export async function getBuyerFinancingRequests(buyerId, currentUser) {
   try {
     const all = await getFinancingRequests();
-    const userEmail = (currentUser?.email || '').toLowerCase().trim();
-    const userName = (currentUser?.name || '').toLowerCase().trim();
-    const uid = String(buyerId || currentUser?.id || '').trim();
-
-    if (!uid && !userEmail && !userName) return [];
-
-    return all.filter((r) => {
-      if (r.applicantRole !== 'buyer') return false;
-      const appId = String(r.applicantId || '').trim();
-      const appName = (r.applicantName || '').toLowerCase().trim();
-      const appEmail = (r.applicantEmail || '').toLowerCase().trim();
-
-      const idMatch = Boolean(uid && appId && appId.toLowerCase() === uid.toLowerCase());
-      const emailMatch = Boolean(userEmail && appEmail && (appEmail === userEmail || appId.toLowerCase() === userEmail));
-      const nameMatch = Boolean(userName && appName && !['buyer', 'verified buyer', 'user'].includes(appName) && appName === userName);
-
-      return idMatch || emailMatch || nameMatch;
-    });
+    const genericNames = ['buyer', 'verified buyer', 'user'];
+    return all.filter(
+      (r) =>
+        matchesFinancingRoleGroup(r, 'buyer') &&
+        matchesFinancingOwner(r, buyerId, currentUser, genericNames)
+    );
   } catch (err) {
     console.error('Error in getBuyerFinancingRequests:', err);
     return [];
@@ -1152,7 +1184,18 @@ export async function getFinancingRequestForOrder(orderNumberOrId, alternateId, 
           (target2 && (rOrdNum === target2 || rOrdId === target2));
 
         if (!matchOrder) return false;
-        if (roleFilter && r.applicantRole && r.applicantRole.toLowerCase() !== roleFilter.toLowerCase()) return false;
+        if (roleFilter) {
+          const normalizedFilter = String(roleFilter).toLowerCase().trim();
+          if (normalizedFilter === 'farmer' || normalizedFilter === 'fpo') {
+            return matchesFinancingRoleGroup(r, 'seller');
+          }
+          if (normalizedFilter === 'buyer') {
+            return matchesFinancingRoleGroup(r, 'buyer');
+          }
+          if (r.applicantRole && r.applicantRole.toLowerCase() !== normalizedFilter) {
+            return false;
+          }
+        }
         return true;
       }) || null
     );

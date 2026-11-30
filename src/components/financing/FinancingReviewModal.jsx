@@ -13,6 +13,7 @@ import Button from '../ui/Button';
 import Badge from '../ui/Badge';
 import FinancingStatusBadge from './FinancingStatusBadge';
 import { updateFinancingStatus, underwriteFinancingRequest, getFinancingRequestForOrder } from '../../utils/financing';
+import { calculateOrderFinancials } from '../../utils/commission';
 import { initiateBuyerMarginDepositCheckout } from '../../utils/razorpayRouteClient';
 import { ensureOrderForFinancing } from '../../utils/orders';
 
@@ -89,14 +90,19 @@ export default function FinancingReviewModal({
 
   const isFinancier = viewerRole === 'financier';
   const isBuyer = viewerRole === 'buyer';
-  const isFarmer = viewerRole === 'farmer';
-  const isFarmerApplicant = curr.applicantRole === 'farmer';
+  const isFarmer = viewerRole === 'farmer' || viewerRole === 'fpo';
+  const isFarmerApplicant =
+    curr.applicantRole === 'farmer' ||
+    curr.applicantRole === 'fpo' ||
+    (curr.applicantRole === 'food_processor' && curr.purpose === 'working_capital');
+  const isBuyerCreditForSeller = isFarmer && !isFarmerApplicant;
   const isSettled = curr.status === 'repaid' || curr.status === 'settled' || curr.status === 'closed';
   const isRejected = curr.status === 'rejected' || curr.status === 'cancelled';
   const isApproved = curr.status === 'approved' || curr.status === 'disbursed' || curr.status === 'escrow_secured';
   const isPending = !isApproved && !isSettled && !isRejected;
 
   const totalTxValue = Number(curr.transactionValue || 0);
+  const sellerFinancials = calculateOrderFinancials(totalTxValue);
   const effectiveApproved = Number(curr.approvedAmount || curr.requestedAmount || approvedAmount || 0);
   const marginDeposit = Math.max(0, totalTxValue - effectiveApproved);
   const isMarginSettled = Boolean(curr.marginPaid || marginPaidSuccess || isSettled);
@@ -176,14 +182,18 @@ export default function FinancingReviewModal({
         <div className="px-6 py-4 bg-[#F8FAF8] border-b border-[#E5EDE8] flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-[#0B3326] flex items-center justify-center text-[#34D399] shadow-xs">
-              {isFarmer ? <ShieldCheck className="w-5 h-5 text-[#34D399]" /> : <Landmark className="w-5 h-5 text-[#34D399]" />}
+              {isBuyerCreditForSeller ? <ShieldCheck className="w-5 h-5 text-[#34D399]" /> : <Landmark className="w-5 h-5 text-[#34D399]" />}
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base sm:text-lg font-bold text-[#0B3326]">
-                  {isFarmer ? 'Escrow Payout Guarantee' : `Trade Credit ${curr.requestNumber || ''}`}
+                  {isBuyerCreditForSeller
+                    ? 'Escrow Payout Guarantee'
+                    : isFarmerApplicant
+                    ? `Working Capital ${curr.requestNumber || ''}`
+                    : `Trade Credit ${curr.requestNumber || ''}`}
                 </h3>
-                {isFarmer ? (
+                {isBuyerCreditForSeller ? (
                   <Badge variant="emerald" size="sm">Escrow Protected ✓</Badge>
                 ) : (
                   <FinancingStatusBadge status={curr.status} />
@@ -273,19 +283,25 @@ export default function FinancingReviewModal({
             <div className="p-6 rounded-2xl bg-[#FEF3C7]/40 border border-[#FDE68A] text-center space-y-2">
               <Clock className="w-6 h-6 text-[#D97706] mx-auto animate-pulse" />
               <h4 className="text-sm font-bold text-[#0B3326]">
-                {isFarmer ? 'Buyer Trade Credit Under Review' : 'Credit Application Under Review'}
+                {isBuyerCreditForSeller
+                  ? 'Buyer Trade Credit Under Review'
+                  : isFarmerApplicant
+                  ? 'Working Capital Request Under Review'
+                  : 'Credit Application Under Review'}
               </h4>
               <p className="text-xs text-[#566861] max-w-sm mx-auto">
-                {isFarmer
+                {isBuyerCreditForSeller
                   ? 'The buyer has requested trade credit to fund this purchase. Once approved and escrow-secured, order dispatch will be unlocked.'
+                  : isFarmerApplicant
+                  ? 'Institutional lenders are evaluating your working capital advance request. You will be notified as soon as terms are issued.'
                   : 'Institutional lenders are evaluating your request. You will be able to complete the 20% margin once approved.'}
               </p>
             </div>
           )}
 
           {/* 4. When APPROVED / DISBURSED (and not yet settled) */}
-          {isFarmer ? (
-            /* Farmer View: 100% Escrow Protection & Producer Payout Guarantee (No buyer loan splits) */
+          {isBuyerCreditForSeller ? (
+            /* Seller View of Buyer-Financed Order: Escrow Protection & Net Payout (No buyer loan details) */
             <div className="p-5 rounded-2xl bg-white border border-[#E5EDE8] space-y-4">
               <div className="p-4 rounded-2xl bg-[#EBF5F0] border border-[#10B981]/40 flex items-start gap-3">
                 <div className="w-9 h-9 rounded-full bg-[#10B981]/20 flex items-center justify-center shrink-0 mt-0.5">
@@ -294,7 +310,7 @@ export default function FinancingReviewModal({
                 <div className="space-y-1 text-xs text-left">
                   <h4 className="font-bold text-[#0B3326] text-sm">100% Escrow Payment Guarantee</h4>
                   <p className="text-[#566861] leading-relaxed">
-                    AgrowLink holds the entire payment securely in Escrow. As the producer, you do not pay any margins, interest, or fees. You receive 100% of your earnings upon delivery confirmation.
+                    AgrowLink holds the full order payment safely in Escrow. Your net bank payout is released directly upon delivery confirmation.
                   </p>
                 </div>
               </div>
@@ -312,13 +328,13 @@ export default function FinancingReviewModal({
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[#566861] font-medium">Platform Deductions:</span>
-                  <span className="font-bold text-[#10B981]">₹0 (Zero for Producer)</span>
+                  <span className="text-[#566861] font-medium">Platform Fee (0.25%):</span>
+                  <span className="font-semibold text-[#566861]">-₹{sellerFinancials.sellerFee.toLocaleString('en-IN')}</span>
                 </div>
                 <div className="flex items-center justify-between pt-2.5 border-t border-[#E5EDE8]">
-                  <span className="text-sm font-extrabold text-[#0B3326]">Your Direct Bank Payout:</span>
+                  <span className="text-sm font-extrabold text-[#0B3326]">Your Net Bank Payout:</span>
                   <span className="text-base font-extrabold text-[#10B981]">
-                    ₹{totalTxValue.toLocaleString('en-IN')}
+                    ₹{sellerFinancials.netSellerReceivable.toLocaleString('en-IN')}
                   </span>
                 </div>
               </div>
@@ -328,6 +344,27 @@ export default function FinancingReviewModal({
                 <span>Payout will be credited automatically to your registered bank account once the buyer verifies delivery.</span>
               </div>
             </div>
+          ) : isFarmer && isFarmerApplicant ? (
+            /* Producer's Own Working Capital Credit View */
+            isApproved && !isSettled && (
+              <div className="p-4 rounded-2xl bg-white border border-[#E5EDE8] space-y-3">
+                <div className="text-xs font-bold text-[#566861] uppercase tracking-wider">
+                  Working Capital Facility Summary
+                </div>
+                <div className="space-y-2 text-xs">
+                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#F8FAF8]">
+                    <span className="text-[#566861] font-medium">{curr.financierName || 'NBFC Partner'} Advance:</span>
+                    <span className="font-bold text-[#10B981]">
+                      ₹{effectiveApproved.toLocaleString('en-IN')} ({curr.status === 'disbursed' ? 'Disbursed to Bank ✓' : 'Approved ✓'})
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#F8FAF8]">
+                    <span className="text-[#566861] font-medium">Repayment Cycle:</span>
+                    <span className="font-bold text-[#0B3326]">{curr.repaymentLabel || '30 Days Net'}</span>
+                  </div>
+                </div>
+              </div>
+            )
           ) : (
             /* Buyer / Financier View: Full Underwriting & Margin Breakdown */
             isApproved && !isSettled && (

@@ -30,7 +30,12 @@ export default function FinancingRequestModal({
   const kycStatus = user.kycStatus || user.verificationStatus || user.kyc_status || 'pending';
   const isKycVerified = kycStatus === 'verified';
 
-  const isBuyer = user.role === 'buyer';
+  const isBuyer =
+    user.role === 'buyer' ||
+    (user.role === 'food_processor' &&
+      (!activeChosenOrder ||
+        (activeChosenOrder.buyerId && activeChosenOrder.buyerId === user.id) ||
+        (activeChosenOrder.farmerId && activeChosenOrder.farmerId !== user.id)));
   const totalValue = Number(
     targetItem?.totalAmount ||
     targetItem?.transactionValue ||

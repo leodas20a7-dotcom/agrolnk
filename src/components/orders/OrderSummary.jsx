@@ -75,7 +75,7 @@ export default function OrderSummary({
       if (isInitial && isMounted) setIsLoadingLinkedData(true);
       try {
         const [fin, dlv, insp] = await Promise.all([
-          getFinancingRequestForOrder(order.orderNumber || order.id, null, viewerRole),
+          getFinancingRequestForOrder(order.orderNumber || order.id, order.id, viewerRole),
           getDeliveryForOrder(order.orderNumber || order.id),
           getInspectionForOrder(order.orderNumber || order.id),
         ]);
@@ -144,7 +144,9 @@ export default function OrderSummary({
   const isFarmerFinancing = Boolean(
     !isBuyer &&
     existingFinancing &&
-    (existingFinancing.applicantRole === 'farmer' || existingFinancing.purpose === 'working_capital')
+    (existingFinancing.applicantRole === 'farmer' ||
+      existingFinancing.applicantRole === 'fpo' ||
+      existingFinancing.purpose === 'working_capital')
   );
 
   const isBuyerFinanced = Boolean(
@@ -165,14 +167,36 @@ export default function OrderSummary({
       ? 'delivered'
       : existingDelivery?.status || order.status;
 
+  const resolvedEscrowStatus = order.escrowStatus || order.escrow_status;
+  const resolvedAdminStatus = order.adminVerificationStatus || order.admin_verification_status;
+  const bankUtr = order.bankUtr || order.bank_utr;
+
+  const isUtrSettled =
+    order.status === 'completed' ||
+    resolvedEscrowStatus === 'released' ||
+    resolvedEscrowStatus === 'settled' ||
+    resolvedAdminStatus === 'approved';
+
+  const isUtrVerifying =
+    !isUtrSettled &&
+    (resolvedEscrowStatus === 'pending_verification' ||
+      resolvedEscrowStatus === 'pending' ||
+      order.status === 'payment_verification_pending' ||
+      order.status === 'pending');
+
+  const utrStatusLabel = isUtrSettled
+    ? 'Settled ✓'
+    : isUtrVerifying
+    ? 'Verifying ⏳'
+    : 'Verified ✓';
+
   const isPendingEscrow = Boolean(
-    (order.escrowStatus === 'pending' ||
-      order.escrow_status === 'pending' ||
+    (resolvedEscrowStatus === 'pending' ||
       order.status === 'pending' ||
       order.status === 'awaiting_freight_quote' ||
       order.status === 'freight_quoted') &&
     !isBuyerFinanced &&
-    order.status !== 'completed' &&
+    !isUtrSettled &&
     order.status !== 'cancelled'
   );
 
@@ -457,12 +481,14 @@ export default function OrderSummary({
                 : '100% Escrow Protected'}
             </span>
             <span className="text-[11px] text-[#566861] block font-mono">
-              {order.bankUtr 
-                ? `UTR: ${order.bankUtr} • ${order.escrowStatus === 'funded' ? 'Verified ✓' : 'Verifying ⏳'}`
-                : isBuyer && isBuyerFinanced 
-                ? '30 Days Net Repayment' 
+              {bankUtr
+                ? `UTR: ${bankUtr} • ${utrStatusLabel}`
+                : isBuyer && isBuyerFinanced
+                ? '30 Days Net Repayment'
                 : isPendingEscrow
                 ? (hasFreightQuote ? 'Pending Buyer Escrow' : 'Awaiting Freight Quote')
+                : isUtrSettled
+                ? 'Escrow Settled & Released'
                 : 'Held safely in AgrowLink Escrow'}
             </span>
           </div>
