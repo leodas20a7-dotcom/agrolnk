@@ -2,15 +2,50 @@ import React, { useState, useRef, useEffect } from 'react';
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Check } from 'lucide-react';
 import Button from '../components/ui/Button';
 
+function getLoopMetrics(el) {
+  const roleCount = el ? Math.floor(el.children.length / 3) : 0;
+  if (!el || roleCount === 0 || el.children.length <= roleCount) {
+    return { setWidth: 0, stepWidth: 276 };
+  }
+  const first = el.children[0];
+  const second = el.children[1];
+  const cycleStart = el.children[roleCount];
+  return {
+    setWidth: cycleStart.offsetLeft - first.offsetLeft,
+    stepWidth: second ? second.offsetLeft - first.offsetLeft : 276,
+  };
+}
+
+function normalizeLoopPosition(el, accumulatedRef) {
+  const { setWidth } = getLoopMetrics(el);
+  if (!setWidth) return 0;
+
+  let pos = el.scrollLeft;
+  if (pos < setWidth * 0.5) {
+    pos += setWidth;
+    el.scrollLeft = pos;
+    accumulatedRef.current = pos;
+  } else if (pos >= setWidth * 2) {
+    pos -= setWidth;
+    el.scrollLeft = pos;
+    accumulatedRef.current = pos;
+  }
+  return pos;
+}
+
 export default function RoleSelection({ onNavigate, navState }) {
   const [selectedRole, setSelectedRole] = useState(() => {
     return navState?.initialRole || localStorage.getItem('selectedRole') || 'farmer';
   });
 
   const sliderRef = useRef(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(true);
   const [isPaused, setIsPaused] = useState(false);
+  const accumulatedRef = useRef(0);
+  const isHoveredRef = useRef(false);
+  const isTouchingRef = useRef(false);
+  const isArrowScrollingRef = useRef(false);
+  const arrowTimeoutRef = useRef(null);
+  const lastUserScrollTimeRef = useRef(0);
 
   const roles = [
     {
@@ -93,41 +128,55 @@ export default function RoleSelection({ onNavigate, navState }) {
     },
   ];
 
-  const updateScrollButtons = () => {
-    if (!sliderRef.current) return;
-    const { scrollLeft, scrollWidth, clientWidth } = sliderRef.current;
-    setCanScrollLeft(scrollLeft > 10);
-    setCanScrollRight(scrollLeft + clientWidth < scrollWidth - 10);
-  };
+  // Render 3 identical sets of cards so both left & right scrolling wrap seamlessly
+  // (Farmer follows Warehouse, and Warehouse precedes Farmer in a continuous loop)
+  const loopedRoles = [0, 1, 2].flatMap((copyIdx) =>
+    roles.map((role) => ({ ...role, _loopKey: `${copyIdx}-${role.id}` }))
+  );
 
+  // Start in the middle cycle so both left and right movements wrap infinitely
   useEffect(() => {
-    updateScrollButtons();
-    window.addEventListener('resize', updateScrollButtons);
-    return () => window.removeEventListener('resize', updateScrollButtons);
+    const el = sliderRef.current;
+    if (!el) return;
+
+    const { setWidth } = getLoopMetrics(el);
+    if (setWidth > 0) {
+      el.scrollLeft = setWidth;
+      accumulatedRef.current = setWidth;
+    }
+
+    const handleResize = () => {
+      if (!sliderRef.current) return;
+      const pos = normalizeLoopPosition(sliderRef.current, accumulatedRef);
+      if (pos) accumulatedRef.current = pos;
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      if (arrowTimeoutRef.current) clearTimeout(arrowTimeoutRef.current);
+    };
   }, []);
 
-  const accumulatedRef = useRef(0);
-
-  // Smooth continuous horizontal movement from right to left
+  // Smooth continuous circular horizontal movement (Warehouse -> Farmer -> FPO -> ...)
   useEffect(() => {
     let animationFrameId;
     const speed = 0.55; // Pixels per frame (~33px per second)
 
     const step = () => {
-      if (!isPaused && sliderRef.current) {
-        const el = sliderRef.current;
-        const maxScroll = el.scrollWidth - el.clientWidth;
-
-        if (maxScroll > 2) {
+      const el = sliderRef.current;
+      const isInertiaActive = Date.now() - lastUserScrollTimeRef.current < 350;
+      if (!isPaused && !isArrowScrollingRef.current && !isInertiaActive && el) {
+        const { setWidth } = getLoopMetrics(el);
+        if (setWidth > 0) {
           accumulatedRef.current += speed;
-          if (accumulatedRef.current >= maxScroll) {
-            accumulatedRef.current = 0;
+          if (accumulatedRef.current >= setWidth * 2) {
+            accumulatedRef.current -= setWidth;
+          } else if (accumulatedRef.current < setWidth) {
+            accumulatedRef.current += setWidth;
           }
           el.scrollLeft = accumulatedRef.current;
-          updateScrollButtons();
         }
-      } else if (sliderRef.current) {
-        accumulatedRef.current = sliderRef.current.scrollLeft;
       }
       animationFrameId = requestAnimationFrame(step);
     };
@@ -136,25 +185,87 @@ export default function RoleSelection({ onNavigate, navState }) {
     return () => cancelAnimationFrame(animationFrameId);
   }, [isPaused]);
 
-  const scroll = (direction) => {
-    if (!sliderRef.current) return;
-    const cardWidth = 280;
-    const delta = direction === 'left' ? -cardWidth : cardWidth;
-    
-    // Temporarily pause auto-scroll so the arrow click takes effect immediately
-    setIsPaused(true);
-    sliderRef.current.scrollBy({ left: delta, behavior: 'smooth' });
-    accumulatedRef.current = Math.max(0, sliderRef.current.scrollLeft + delta);
-    
-    // Re-check buttons after scroll completes
-    setTimeout(() => {
-      updateScrollButtons();
-      setIsPaused(false);
-    }, 400);
+  const handleCarouselScroll = () => {
+    const el = sliderRef.current;
+    if (!el || isArrowScrollingRef.current) return;
+
+    // Ignore async scroll events caused solely by sub-pixel auto-scroll frames
+    if (!isPaused && Math.abs(el.scrollLeft - accumulatedRef.current) <= 3) {
+      return;
+    }
+
+    lastUserScrollTimeRef.current = Date.now();
+    const normalized = normalizeLoopPosition(el, accumulatedRef);
+    accumulatedRef.current = normalized || el.scrollLeft;
   };
 
-  const handleSelectRole = (roleId) => {
+  const smoothScrollByDelta = (delta) => {
+    const el = sliderRef.current;
+    if (!el || Math.abs(delta) < 1) return;
+
+    const { setWidth } = getLoopMetrics(el);
+    if (arrowTimeoutRef.current) clearTimeout(arrowTimeoutRef.current);
+    isArrowScrollingRef.current = true;
+    setIsPaused(true);
+
+    // Pre-shift into the middle band so smooth scroll stays safely within [setWidth, 2 * setWidth)
+    if (setWidth > 0) {
+      if (delta < 0 && el.scrollLeft + delta < setWidth) {
+        const nextPos = el.scrollLeft + setWidth;
+        el.scrollLeft = nextPos;
+        accumulatedRef.current = nextPos;
+      } else if (delta > 0 && el.scrollLeft + delta >= setWidth * 2) {
+        const nextPos = el.scrollLeft - setWidth;
+        el.scrollLeft = nextPos;
+        accumulatedRef.current = nextPos;
+      }
+    }
+
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+
+    // Sync position once smooth scroll completes
+    arrowTimeoutRef.current = setTimeout(() => {
+      if (sliderRef.current) {
+        const pos = normalizeLoopPosition(sliderRef.current, accumulatedRef);
+        accumulatedRef.current = pos || sliderRef.current.scrollLeft;
+      }
+      isArrowScrollingRef.current = false;
+      if (!isHoveredRef.current && !isTouchingRef.current) {
+        setIsPaused(false);
+      }
+    }, 480);
+  };
+
+  const scroll = (direction) => {
+    const el = sliderRef.current;
+    if (!el) return;
+
+    const { stepWidth } = getLoopMetrics(el);
+    smoothScrollByDelta(direction === 'left' ? -stepWidth : stepWidth);
+  };
+
+  const ensureCardFullyVisible = (cardEl) => {
+    const el = sliderRef.current;
+    if (!el || !cardEl) return;
+
+    const containerRect = el.getBoundingClientRect();
+    const cardRect = cardEl.getBoundingClientRect();
+    const maxSafePad = Math.max(8, (containerRect.width - cardRect.width) / 2);
+    const safePad = Math.min(28, maxSafePad);
+
+    let delta = 0;
+    if (cardRect.left < containerRect.left + safePad) {
+      delta = cardRect.left - (containerRect.left + safePad);
+    } else if (cardRect.right > containerRect.right - safePad) {
+      delta = cardRect.right - (containerRect.right - safePad);
+    }
+
+    smoothScrollByDelta(delta);
+  };
+
+  const handleSelectRole = (roleId, cardEl) => {
     setSelectedRole(roleId);
+    ensureCardFullyVisible(cardEl);
     try {
       localStorage.setItem('selectedRole', roleId);
     } catch (err) {
@@ -227,29 +338,45 @@ export default function RoleSelection({ onNavigate, navState }) {
             <ChevronLeft className="w-6 h-6 stroke-[2.5]" />
           </button>
 
-          {/* 7 Cards Horizontal Slider with 3D Perspective and auto-movement */}
+          {/* 7 Cards Circular Horizontal Slider with 3D Perspective and seamless auto-movement */}
           <div
             ref={sliderRef}
-            onScroll={updateScrollButtons}
-            onMouseEnter={() => setIsPaused(true)}
-            onMouseLeave={() => setIsPaused(false)}
-            onTouchStart={() => setIsPaused(true)}
-            onTouchEnd={() => setIsPaused(false)}
+            onScroll={handleCarouselScroll}
+            onMouseEnter={() => {
+              isHoveredRef.current = true;
+              setIsPaused(true);
+            }}
+            onMouseLeave={() => {
+              isHoveredRef.current = false;
+              if (!isArrowScrollingRef.current && !isTouchingRef.current) {
+                setIsPaused(false);
+              }
+            }}
+            onTouchStart={() => {
+              isTouchingRef.current = true;
+              setIsPaused(true);
+            }}
+            onTouchEnd={() => {
+              isTouchingRef.current = false;
+              if (!isArrowScrollingRef.current && !isHoveredRef.current) {
+                setIsPaused(false);
+              }
+            }}
             className="flex items-stretch gap-3 sm:gap-4 overflow-x-auto no-scrollbar py-3 px-3 sm:px-4 text-left"
             style={{
               perspective: '1200px',
             }}
           >
-            {roles.map((r, idx) => {
+            {loopedRoles.map((r, idx) => {
               const isSelected = selectedRole === r.id;
 
               return (
                 <div
-                  key={r.id}
-                  onClick={() => handleSelectRole(r.id)}
+                  key={r._loopKey}
+                  onClick={(e) => handleSelectRole(r.id, e.currentTarget)}
                   title={r.tooltip || r.title}
                   style={{
-                    animationDelay: `${idx * 50}ms`,
+                    animationDelay: `${(idx % roles.length) * 50}ms`,
                     transformStyle: 'preserve-3d',
                   }}
                   className={`animate-slide-up-fade relative flex-shrink-0 w-[240px] sm:w-[250px] lg:w-[260px] p-4 sm:p-5 rounded-2xl cursor-pointer transition-all duration-300 border-2 bg-white flex flex-col justify-between group select-none hover:[transform:rotateY(-4deg)_translateY(-6px)] ${
