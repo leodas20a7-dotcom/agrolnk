@@ -554,11 +554,6 @@ export default function BuyerLoanRepayments({ currentUser, onNavigate }) {
                 </div>
 
                 <div className="flex items-center justify-center gap-3 pt-2">
-                  <ReceiptDownloadButton
-                    size="md"
-                    title="Download loan clearance receipt"
-                    buildReceipt={() => buildLoanRepaymentReceipt(selectedLoanForDetail, repaymentReceipt)}
-                  />
                   <Button
                     variant="secondary"
                     size="sm"

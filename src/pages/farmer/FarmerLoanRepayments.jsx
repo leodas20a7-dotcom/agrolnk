@@ -553,11 +553,6 @@ export default function FarmerLoanRepayments({ currentUser, onNavigate }) {
                 </div>
 
                 <div className="flex items-center justify-center gap-3 pt-2">
-                  <ReceiptDownloadButton
-                    size="md"
-                    title="Download loan repayment receipt"
-                    buildReceipt={() => buildLoanRepaymentReceipt(selectedLoanForDetail, repaymentReceipt)}
-                  />
                   <Button
                     variant="secondary"
                     size="sm"
