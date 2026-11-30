@@ -55,7 +55,7 @@ export default function RoleSelection({ onNavigate, navState }) {
       headline: 'Sell produce directly',
       description: 'List harvest lots, run digital auctions, and receive guaranteed escrow payouts.',
       iconEmoji: '🌾',
-      badge: 'Zero Commission',
+      badge: 'Direct Producer',
       bgLight: '#EBF5F0',
       highlights: ['Direct fixed pricing', 'Live clock auctions'],
     },

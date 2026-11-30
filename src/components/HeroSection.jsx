@@ -52,11 +52,7 @@ export default function HeroSection({ onExplore, onJoin }) {
             </div>
 
             {/* Clean Trust Metrics */}
-            <div className="pt-5 sm:pt-6 border-t border-[#E5EDE8] grid grid-cols-3 gap-4 sm:gap-6 max-w-lg">
-              <div>
-                <div className="text-xl sm:text-2xl font-extrabold text-[#0B3326] font-heading">₹0</div>
-                <div className="text-[11px] sm:text-xs text-[#566861] mt-0.5">Commission</div>
-              </div>
+            <div className="pt-5 sm:pt-6 border-t border-[#E5EDE8] grid grid-cols-2 gap-6 sm:gap-8 max-w-sm">
               <div>
                 <div className="text-xl sm:text-2xl font-extrabold text-[#0B3326] font-heading">100%</div>
                 <div className="text-[11px] sm:text-xs text-[#566861] mt-0.5">Escrow Secured</div>

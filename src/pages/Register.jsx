@@ -48,7 +48,7 @@ export default function Register({ onNavigate, navState }) {
       title: 'Farmer',
       tooltip: 'Farmer / Producer',
       emoji: '🌾',
-      badge: 'Zero Commission',
+      badge: 'Direct Producer',
       tagline: 'Sell produce directly & earn more',
       bullets: [
         'Direct connection to national buyers',

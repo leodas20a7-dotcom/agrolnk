@@ -3,7 +3,7 @@ import { Sprout, ShoppingCart, Landmark, ArrowRight } from 'lucide-react';
 import Card from './ui/Card';
 import Badge from './ui/Badge';
 
-export default function Stakeholders({ onSelectRole }) {
+export default function Stakeholders({ onSelectRole, highlightedRole }) {
   const stakeholders = [
     {
       id: 'farmer',
@@ -53,11 +53,17 @@ export default function Stakeholders({ onSelectRole }) {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto text-left">
           {stakeholders.map((item) => {
             const Icon = item.icon;
+            const isHighlighted = highlightedRole === item.id;
             return (
               <Card
                 key={item.id}
+                id={`stakeholder-${item.id}`}
                 hoverEffect
-                className="p-7 bg-[#F8FAF8] border border-[#E5EDE8] flex flex-col justify-between space-y-6"
+                className={`scroll-mt-24 p-7 flex flex-col justify-between space-y-6 transition-all duration-300 ${
+                  isHighlighted
+                    ? 'bg-[#F2FBF6]/70 border-[#10B981] ring-2 ring-[#10B981]/30 shadow-md'
+                    : 'bg-[#F8FAF8] border border-[#E5EDE8]'
+                }`}
               >
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">

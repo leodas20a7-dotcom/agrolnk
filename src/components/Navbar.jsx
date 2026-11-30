@@ -3,7 +3,7 @@ import { Menu, X, ArrowRight } from 'lucide-react';
 import Button from './ui/Button';
 import logoImg from '../assets/Logo.jpeg';
 
-export default function Navbar({ onNavigate }) {
+export default function Navbar({ onNavigate, onScrollToSection }) {
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -16,11 +16,24 @@ export default function Navbar({ onNavigate }) {
   }, []);
 
   const navLinks = [
-    { name: 'Marketplace', href: '#marketplace' },
-    { name: 'How It Works', href: '#how-it-works' },
-    { name: 'For Farmers', href: '#stakeholders' },
-    { name: 'For Buyers', href: '#stakeholders' },
+    { name: 'Marketplace', sectionId: 'marketplace' },
+    { name: 'How It Works', sectionId: 'how-it-works' },
+    { name: 'For Farmers', sectionId: 'stakeholders', role: 'farmer' },
+    { name: 'For Buyers', sectionId: 'stakeholders', role: 'buyer' },
   ];
+
+  const handleSectionClick = (e, link) => {
+    e.preventDefault();
+    setMobileMenuOpen(false);
+    if (onScrollToSection) {
+      onScrollToSection(link.sectionId, link.role ? { role: link.role } : {});
+    } else {
+      const targetEl = link.role
+        ? document.getElementById(`stakeholder-${link.role}`) || document.getElementById(link.sectionId)
+        : document.getElementById(link.sectionId);
+      targetEl?.scrollIntoView({ behavior: 'smooth', block: link.role ? 'center' : 'start' });
+    }
+  };
 
   return (
     <header
@@ -33,9 +46,13 @@ export default function Navbar({ onNavigate }) {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between">
           {/* Brand Logo with Custom Logo.jpeg */}
-          <a
-            href="#"
-            className="flex items-center gap-2.5 group focus:outline-none"
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="flex items-center gap-2.5 group focus:outline-none cursor-pointer text-left"
           >
             <img
               src={logoImg}
@@ -50,15 +67,16 @@ export default function Navbar({ onNavigate }) {
                 Agri Exchange
               </span>
             </div>
-          </a>
+          </button>
 
           {/* Desktop Navigation Links */}
           <nav className="hidden md:flex items-center gap-1 bg-white px-4 py-1.5 rounded-full border border-[#E5EDE8] shadow-xs">
             {navLinks.map((link) => (
               <a
                 key={link.name}
-                href={link.href}
-                className="text-sm font-medium text-[#566861] hover:text-[#0B3326] px-3.5 py-1.5 rounded-full hover:bg-[#F2FBF6] transition-colors"
+                href={`#${link.role ? `stakeholder-${link.role}` : link.sectionId}`}
+                onClick={(e) => handleSectionClick(e, link)}
+                className="text-sm font-medium text-[#566861] hover:text-[#0B3326] px-3.5 py-1.5 rounded-full hover:bg-[#F2FBF6] transition-colors cursor-pointer"
               >
                 {link.name}
               </a>
@@ -111,9 +129,9 @@ export default function Navbar({ onNavigate }) {
             {navLinks.map((link) => (
               <a
                 key={link.name}
-                href={link.href}
-                onClick={() => setMobileMenuOpen(false)}
-                className="text-base font-medium text-[#14211D] hover:text-[#0B3326] hover:bg-[#F2FBF6] px-4 py-2.5 rounded-xl transition-all"
+                href={`#${link.role ? `stakeholder-${link.role}` : link.sectionId}`}
+                onClick={(e) => handleSectionClick(e, link)}
+                className="text-base font-medium text-[#14211D] hover:text-[#0B3326] hover:bg-[#F2FBF6] px-4 py-2.5 rounded-xl transition-all cursor-pointer"
               >
                 {link.name}
               </a>

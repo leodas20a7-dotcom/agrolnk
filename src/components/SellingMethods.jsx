@@ -7,10 +7,7 @@ import {
   Lock,
   ShieldCheck,
   Eye,
-  Clock,
-  Sparkles,
-  CheckCircle2,
-  X
+  CheckCircle2
 } from 'lucide-react';
 import Card from './ui/Card';
 import Badge from './ui/Badge';
@@ -41,6 +38,7 @@ const FALLBACK_AUCTIONS = [
     status: 'live',
     endsAt: new Date(Date.now() + 2 * 3600 * 1000 + 15 * 60 * 1000).toISOString(),
     images: [COMMODITY_IMAGES['Basmati Rice'] || COMMODITY_IMAGES.Wheat],
+    isSample: true,
   },
   {
     id: 'auction-sample-2',
@@ -58,6 +56,7 @@ const FALLBACK_AUCTIONS = [
     status: 'live',
     endsAt: new Date(Date.now() + 48 * 60 * 1000).toISOString(),
     images: [COMMODITY_IMAGES.Onion],
+    isSample: true,
   },
   {
     id: 'auction-sample-3',
@@ -75,6 +74,7 @@ const FALLBACK_AUCTIONS = [
     status: 'live',
     endsAt: new Date(Date.now() + 4 * 3600 * 1000 + 30 * 60 * 1000).toISOString(),
     images: [COMMODITY_IMAGES.Turmeric],
+    isSample: true,
   },
 ];
 
@@ -91,6 +91,7 @@ const FALLBACK_DIRECT_SALES = [
     district: 'Kolar',
     harvestDate: '2 days ago',
     images: [COMMODITY_IMAGES.Tomato],
+    isSample: true,
   },
   {
     id: 'direct-sample-2',
@@ -104,6 +105,7 @@ const FALLBACK_DIRECT_SALES = [
     district: 'Agra',
     harvestDate: 'Yesterday',
     images: [COMMODITY_IMAGES.Potato],
+    isSample: true,
   },
   {
     id: 'direct-sample-3',
@@ -112,16 +114,24 @@ const FALLBACK_DIRECT_SALES = [
     grade: 'A+',
     quantity: 80,
     unit: 'Quintal',
-    price: 3150,
+    price: 2850,
     state: 'Madhya Pradesh',
     district: 'Sehore',
     harvestDate: 'Fresh Harvest',
     images: [COMMODITY_IMAGES.Wheat],
+    isSample: true,
   },
 ];
 
-export default function SellingMethods({ onNavigate, onExploreDirect, onExploreAuction }) {
-  const [activeTab, setActiveTab] = useState('direct'); // 'direct' | 'auctions'
+export default function SellingMethods({
+  onNavigate,
+  onExploreDirect,
+  activeTab: controlledTab,
+  onTabChange,
+}) {
+  const [internalTab, setInternalTab] = useState('direct'); // 'direct' | 'auctions'
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = onTabChange ?? setInternalTab;
   const [liveAuctions, setLiveAuctions] = useState([]);
   const [directListings, setDirectListings] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -232,7 +242,7 @@ export default function SellingMethods({ onNavigate, onExploreDirect, onExploreA
           }
         )
         .subscribe();
-    } catch (e) {
+    } catch {
       // Supabase realtime channel fallback
     }
 
@@ -353,6 +363,12 @@ export default function SellingMethods({ onNavigate, onExploreDirect, onExploreA
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
 
+                      {lot.isSample && (
+                        <span className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-white/90 backdrop-blur-xs text-[#0B3326] text-[10px] font-bold border border-[#E5EDE8] shadow-2xs">
+                          Sample Preview
+                        </span>
+                      )}
+
                       {/* Quick preview icon */}
                       <button
                         type="button"
@@ -390,14 +406,14 @@ export default function SellingMethods({ onNavigate, onExploreDirect, onExploreA
                       <div>
                         <span className="text-[10px] text-[#566861] block font-medium">Fixed Price</span>
                         <span className="text-base font-extrabold text-[#0B3326] font-heading">
-                          ₹{lot.price}
+                          ₹{Number(lot.price || 0).toLocaleString('en-IN')}
                           <span className="text-[11px] font-normal text-[#566861]">/{lot.unit || 'kg'}</span>
                         </span>
                       </div>
                       <div>
                         <span className="text-[10px] text-[#566861] block font-medium">Available Quantity</span>
                         <span className="text-sm font-bold text-[#14211D]">
-                          {lot.quantity} {lot.unit || 'kg'}
+                          {Number(lot.quantity || 0).toLocaleString('en-IN')} {lot.unit || 'kg'}
                         </span>
                       </div>
                     </div>
@@ -469,6 +485,12 @@ export default function SellingMethods({ onNavigate, onExploreDirect, onExploreA
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
 
+                      {lot.isSample && (
+                        <span className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-white/90 backdrop-blur-xs text-[#0B3326] text-[10px] font-bold border border-[#E5EDE8] shadow-2xs">
+                          Sample Preview
+                        </span>
+                      )}
+
                       {/* Quick preview icon */}
                       <button
                         type="button"
@@ -478,6 +500,14 @@ export default function SellingMethods({ onNavigate, onExploreDirect, onExploreA
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
+
+                      <div className="absolute bottom-2.5 right-2.5">
+                        <AuctionTimer
+                          endsAt={lot.endsAt}
+                          status={lot.status || 'live'}
+                          showOnlyTime={true}
+                        />
+                      </div>
                     </div>
 
                     {/* Commodity Info */}
@@ -506,14 +536,14 @@ export default function SellingMethods({ onNavigate, onExploreDirect, onExploreA
                       <div>
                         <span className="text-[10px] text-[#566861] block font-medium">Current Bid</span>
                         <span className="text-base font-extrabold text-[#0B3326] font-heading">
-                          ₹{lot.currentBid || lot.startingBid}
+                          ₹{Number(lot.currentBid || lot.startingBid || 0).toLocaleString('en-IN')}
                           <span className="text-[11px] font-normal text-[#566861]">/{lot.unit}</span>
                         </span>
                       </div>
                       <div>
                         <span className="text-[10px] text-[#566861] block font-medium">Lot Volume</span>
                         <span className="text-sm font-bold text-[#14211D]">
-                          {lot.quantity} {lot.unit}
+                          {Number(lot.quantity || 0).toLocaleString('en-IN')} {lot.unit}
                         </span>
                       </div>
                     </div>
@@ -654,6 +684,11 @@ export default function SellingMethods({ onNavigate, onExploreDirect, onExploreA
                 >
                   {quickViewItem.type === 'auction' ? 'LIVE NOW' : 'Direct Sale'}
                 </Badge>
+                {quickViewItem.isSample && (
+                  <Badge variant="neutral" size="sm" className="bg-white/95 text-[#0B3326]">
+                    Sample Preview
+                  </Badge>
+                )}
               </div>
 
               {/* Show countdown timer inside Quick View modal for auctions */}
@@ -694,13 +729,13 @@ export default function SellingMethods({ onNavigate, onExploreDirect, onExploreA
                   {quickViewItem.type === 'auction' ? 'Current Top Bid' : 'Fixed Selling Price'}
                 </span>
                 <span className="text-base font-extrabold text-[#0B3326] font-heading">
-                  ₹{quickViewItem.currentBid || quickViewItem.price} / {quickViewItem.unit || 'kg'}
+                  ₹{Number(quickViewItem.currentBid || quickViewItem.price || quickViewItem.startingBid || 0).toLocaleString('en-IN')} / {quickViewItem.unit || 'kg'}
                 </span>
               </div>
               <div>
                 <span className="text-[#566861] block text-[10px]">Lot Size</span>
                 <span className="text-sm font-bold text-[#14211D]">
-                  {quickViewItem.quantity} {quickViewItem.unit || 'kg'}
+                  {Number(quickViewItem.quantity || 0).toLocaleString('en-IN')} {quickViewItem.unit || 'kg'}
                 </span>
               </div>
             </div>
