@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { getCurrentUser } from './auth';
 import { calculateOrderFinancials } from './commission';
+import { computePricingBreakdown } from './pricingUnits';
 import { broadcastDataChange } from './syncChannel';
 import { createDelivery } from './deliveries';
 
@@ -112,26 +113,18 @@ export async function createBuyerDemand(demandData) {
     updated_at: new Date().toISOString(),
   };
 
-  // 1. Try Supabase
-  try {
-    const { data, error } = await supabase
-      .from('buyer_demands')
-      .insert([newDemand])
-      .select()
-      .single();
+  // 1. Authoritative Supabase insert (never silently report success on localStorage-only fallback)
+  const { data, error } = await supabase
+    .from('buyer_demands')
+    .insert([newDemand])
+    .select()
+    .single();
 
-    if (!error && data) {
-      return data;
-    }
-  } catch (err) {
-    console.warn('Supabase buyer_demands error, falling back to local storage:', err);
+  if (error || !data) {
+    throw new Error(error?.message || 'Failed to publish buyer requirement to server.');
   }
 
-  // 2. Local Fallback
-  const current = getLocalDemands();
-  current.unshift(newDemand);
-  saveLocalDemands(current);
-  return newDemand;
+  return data;
 }
 
 /**
@@ -159,29 +152,15 @@ export async function getBuyerDemands(filters = {}) {
 
     const { data, error } = await query;
 
-    if (!error && data && data.length > 0) {
-      return data;
+    if (error) {
+      throw new Error(error.message || 'Failed to load buyer demands.');
     }
+
+    return data || [];
   } catch (err) {
-    console.warn('Using local demands cache:', err);
+    console.error('Error loading buyer_demands from Supabase:', err);
+    throw err;
   }
-
-  // Fallback to local demands
-  let localList = getLocalDemands();
-  if (filters.buyerId) {
-    localList = localList.filter((d) => d.buyer_id === filters.buyerId);
-  }
-  if (filters.commodity && filters.commodity !== 'All') {
-    localList = localList.filter((d) => d.commodity === filters.commodity);
-  }
-  if (filters.status && filters.status !== 'all') {
-    localList = localList.filter((d) => d.status === filters.status);
-  }
-  if (filters.procurementMode) {
-    localList = localList.filter((d) => d.procurement_mode === filters.procurementMode);
-  }
-
-  return localList;
 }
 
 /**
@@ -206,82 +185,43 @@ export async function getDemandById(demandId) {
  * Submit a supply offer from a Farmer to a Direct Demand
  */
 export async function submitDemandOffer(offerData) {
-  const offerId = `off_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+  const offerId = offerData.offerId || `off_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
   const activeUser = getCurrentUser();
 
-  const newOffer = {
-    id: offerId,
-    demand_id: offerData.demandId,
-    farmer_id: offerData.farmerId || activeUser?.id || '',
-    farmer_name: offerData.farmerName || activeUser?.name || 'Farmer Partner',
-    farmer_phone: offerData.farmerPhone || activeUser?.phone || '',
-    offer_price: Number(offerData.offerPrice),
-    quantity_offered: Number(offerData.quantityOffered),
-    unit: offerData.unit || 'kg',
-    message: offerData.message || '',
-    status: 'submitted',
-    created_at: new Date().toISOString(),
-  };
+  const { data, error } = await supabase.rpc('submit_demand_offer_atomic', {
+    p_demand_id: offerData.demandId,
+    p_offer_id: offerId,
+    p_offer_price: Number(offerData.offerPrice),
+    p_quantity_offered: Number(offerData.quantityOffered),
+    p_unit: offerData.unit || 'kg',
+    p_price_unit: offerData.priceUnit || null,
+    p_message: offerData.message || '',
+    p_farmer_name: offerData.farmerName || activeUser?.name || 'Farmer Partner',
+    p_farmer_phone: offerData.farmerPhone || activeUser?.phone || '',
+  });
 
-  try {
-    const { data, error } = await supabase
-      .from('demand_offers')
-      .insert([newOffer])
-      .select()
-      .single();
-
-    if (!error && data) {
-      // Increment demand total_offers counter
-      try {
-        const { data: dem } = await supabase
-          .from('buyer_demands')
-          .select('total_offers')
-          .eq('id', offerData.demandId)
-          .single();
-        if (dem) {
-          await supabase
-            .from('buyer_demands')
-            .update({ total_offers: (dem.total_offers || 0) + 1, updated_at: new Date().toISOString() })
-            .eq('id', offerData.demandId);
-        }
-      } catch {}
-      return data;
-    }
-  } catch (err) {
-    console.warn('Supabase demand_offers error, using local storage:', err);
+  if (error || !data) {
+    throw new Error(error?.message || 'Failed to submit supply offer.');
   }
 
-  // Local Fallback
-  const offers = getLocalOffers();
-  offers.unshift(newOffer);
-  saveLocalOffers(offers);
-
-  const demands = getLocalDemands();
-  const dIdx = demands.findIndex((d) => d.id === offerData.demandId);
-  if (dIdx !== -1) {
-    demands[dIdx].total_offers = (demands[dIdx].total_offers || 0) + 1;
-    saveLocalDemands(demands);
-  }
-
-  return newOffer;
+  return data;
 }
 
 /**
  * Fetch all offers submitted for a specific demand
  */
 export async function getDemandOffers(demandId) {
-  try {
-    const { data, error } = await supabase
-      .from('demand_offers')
-      .select('*')
-      .eq('demand_id', demandId)
-      .order('created_at', { ascending: false });
+  const { data, error } = await supabase
+    .from('demand_offers')
+    .select('*')
+    .eq('demand_id', demandId)
+    .order('created_at', { ascending: false });
 
-    if (!error && data) return data;
-  } catch {}
+  if (error) {
+    throw new Error(error.message || 'Failed to load incoming offers.');
+  }
 
-  const offers = getLocalOffers();
-  return offers.filter((o) => o.demand_id === demandId);
+  return data || [];
 }
 
 /**
@@ -299,7 +239,15 @@ export async function acceptDemandOffer(demandId, offer) {
   }
 
   const unit = offer.unit || demand.unit || 'kg';
-  const fin = calculateOrderFinancials(qty * unitPrice);
+  const priceUnit = offer.price_unit || demand.price_unit || unit;
+  const pricing = computePricingBreakdown({
+    quantity: qty,
+    unit,
+    price: unitPrice,
+    priceUnit,
+  });
+  const canonicalUnitPrice = pricing.canonicalPricePerListingUnit || unitPrice;
+  const fin = calculateOrderFinancials(pricing.totalEscrowValue);
   const rfqExpiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
   const nowIso = new Date().toISOString();
 
@@ -343,7 +291,8 @@ export async function acceptDemandOffer(demandId, offer) {
         buyerName: rpcData.buyer_name,
         farmerId: rpcData.farmer_id,
         farmerName: rpcData.farmer_name,
-        pricePerUnit: Number(rpcData.price_per_unit ?? unitPrice),
+        pricePerUnit: Number(rpcData.price_per_unit ?? canonicalUnitPrice),
+        priceUnit: rpcData.price_unit || priceUnit,
         totalAmount: Number(rpcData.total_amount ?? fin.tradeValue),
         buyerFeeAmount: Number(rpcData.buyer_fee_amount ?? fin.buyerFee),
         sellerFeeAmount: Number(rpcData.seller_fee_amount ?? fin.sellerFee),
@@ -416,8 +365,10 @@ export async function acceptDemandOffer(demandId, offer) {
     grade: demand.grade || 'A',
     quantity: qty,
     unit,
-    price_per_unit: unitPrice,
-    pricePerUnit: unitPrice,
+    price_per_unit: canonicalUnitPrice,
+    pricePerUnit: canonicalUnitPrice,
+    price_unit: priceUnit,
+    priceUnit,
     total_amount: fin.tradeValue,
     totalAmount: fin.tradeValue,
     buyer_fee_amount: fin.buyerFee,
@@ -447,41 +398,43 @@ export async function acceptDemandOffer(demandId, offer) {
     updatedAt: nowIso,
   };
 
-  let orderInserted = false;
-  try {
-    const { error: orderErr } = await supabase.from('orders').insert([
-      {
-        id: orderId,
-        order_number: orderNum,
-        buyer_id: demand.buyer_id,
-        buyer_name: demand.buyer_name || 'Buyer Partner',
-        farmer_id: offer.farmer_id,
-        farmer_name: offer.farmer_name || 'Farmer Partner',
-        commodity: demand.commodity,
-        variety: demand.variety || 'None',
-        grade: demand.grade || 'A',
-        quantity: qty,
-        unit,
-        price_per_unit: unitPrice,
-        total_amount: fin.tradeValue,
-        buyer_fee_amount: fin.buyerFee,
-        seller_fee_amount: fin.sellerFee,
-        platform_commission_amount: fin.totalPlatformCommission,
-        net_seller_amount: fin.netSellerReceivable,
-        freight_amount: 0,
-        freight_fee_amount: 0,
-        grand_total_amount: fin.totalBuyerPayable,
-        rfq_expires_at: rfqExpiresAt,
-        state: demand.delivery_state || '',
-        district: demand.delivery_district || '',
-        escrow_status: 'awaiting_freight_quote',
-        status: 'awaiting_freight_quote',
-        created_at: nowIso,
-        updated_at: nowIso,
-      },
-    ]);
-    orderInserted = !orderErr;
-  } catch {}
+  const { error: orderErr } = await supabase.from('orders').insert([
+    {
+      id: orderId,
+      order_number: orderNum,
+      buyer_id: demand.buyer_id,
+      buyer_name: demand.buyer_name || 'Buyer Partner',
+      farmer_id: offer.farmer_id,
+      farmer_name: offer.farmer_name || 'Farmer Partner',
+      commodity: demand.commodity,
+      variety: demand.variety || 'None',
+      grade: demand.grade || 'A',
+      quantity: qty,
+      unit,
+      price_per_unit: canonicalUnitPrice,
+      total_amount: fin.tradeValue,
+      buyer_fee_amount: fin.buyerFee,
+      seller_fee_amount: fin.sellerFee,
+      platform_commission_amount: fin.totalPlatformCommission,
+      net_seller_amount: fin.netSellerReceivable,
+      freight_amount: 0,
+      freight_fee_amount: 0,
+      grand_total_amount: fin.totalBuyerPayable,
+      rfq_expires_at: rfqExpiresAt,
+      state: demand.delivery_state || '',
+      district: demand.delivery_district || '',
+      escrow_status: 'awaiting_freight_quote',
+      status: 'awaiting_freight_quote',
+      created_at: nowIso,
+      updated_at: nowIso,
+    },
+  ]);
+
+  if (orderErr) {
+    throw new Error(orderErr.message || 'Failed to create order in Supabase.');
+  }
+
+  const orderInserted = true;
 
   if (orderInserted) {
     try {
@@ -543,9 +496,11 @@ export async function acceptDemandOffer(demandId, offer) {
 /**
  * Place a Reverse Bid on a Live Reverse Auction Tender
  */
-export async function placeDemandBid(demandId, farmerId, farmerName, bidAmount) {
+export async function placeDemandBid(demandId, farmerId, farmerName, bidAmount, offerId = null) {
   const demand = await getDemandById(demandId);
   if (!demand) throw new Error('Auction demand not found.');
+
+  const priceUnit = demand.price_unit || demand.unit || 'Quintal';
 
   if (demand.status !== 'open') {
     throw new Error('This procurement tender is no longer accepting bids.');
@@ -560,67 +515,32 @@ export async function placeDemandBid(demandId, farmerId, farmerName, bidAmount) 
   const step = Number(demand.bid_step) || 25;
 
   if (numBid >= currentLow) {
-    throw new Error(`Your quote must be lower than the current leading offer of ₹${currentLow}/${demand.unit}.`);
+    throw new Error(`Your quote must be lower than the current leading offer of ₹${currentLow}/${priceUnit}.`);
   }
 
   const dec = currentLow - numBid;
   if (dec < step) {
-    throw new Error(`Your quote must be lower by at least the required step of ₹${step}/${demand.unit}.`);
+    throw new Error(`Your quote must be lower by at least the required step of ₹${step}/${priceUnit}.`);
   }
 
   const remainder = Math.round((dec % step) * 100) / 100;
   if (remainder > 0.01 && remainder < (step - 0.01)) {
-    throw new Error(`Quotes must be in exact step decrements of ₹${step}/${demand.unit} (e.g. ₹${currentLow - step}).`);
+    throw new Error(`Quotes must be in exact step decrements of ₹${step}/${priceUnit} (e.g. ₹${currentLow - step}).`);
   }
 
-  const bidOffer = {
-    id: `off_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-    demand_id: demandId,
-    farmer_id: farmerId,
-    farmer_name: farmerName,
-    farmer_phone: '',
-    offer_price: numBid,
-    quantity_offered: Number(demand.quantity),
-    unit: demand.unit,
-    message: `Submitted reverse quote of ₹${numBid}/${demand.unit}`,
-    status: 'submitted',
-    created_at: new Date().toISOString(),
-  };
+  const bidOfferId = offerId || `off_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+  const { data: updated, error } = await supabase.rpc('place_demand_bid_atomic', {
+    p_demand_id: demandId,
+    p_bid_amount: numBid,
+    p_offer_id: bidOfferId,
+    p_farmer_name: farmerName || null,
+  });
 
-  try {
-    await supabase.from('demand_offers').insert([bidOffer]);
-
-    const { data: updated, error } = await supabase
-      .from('buyer_demands')
-      .update({
-        current_lowest_bid: numBid,
-        leading_bidder_id: farmerId,
-        leading_bidder_name: farmerName,
-        total_offers: (demand.total_offers || 0) + 1,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', demandId)
-      .select()
-      .single();
-
-    if (!error && updated) return updated;
-  } catch (err) {
-    console.warn('placeDemandBid supabase error, using fallback:', err);
+  if (error || !updated) {
+    throw new Error(error?.message || 'Failed to place reverse bid.');
   }
 
-  // Local fallback
-  const demands = getLocalDemands();
-  const dIdx = demands.findIndex((d) => d.id === demandId);
-  if (dIdx !== -1) {
-    demands[dIdx].current_lowest_bid = numBid;
-    demands[dIdx].leading_bidder_id = farmerId;
-    demands[dIdx].leading_bidder_name = farmerName;
-    demands[dIdx].total_offers = (demands[dIdx].total_offers || 0) + 1;
-    saveLocalDemands(demands);
-    return demands[dIdx];
-  }
-
-  return demand;
+  return updated;
 }
 
 /**
@@ -629,33 +549,25 @@ export async function placeDemandBid(demandId, farmerId, farmerName, bidAmount) 
 export async function convertDemandToLiveAuction(demandId, durationHours = 2) {
   const endsAt = new Date(Date.now() + durationHours * 60 * 60 * 1000).toISOString();
   const demand = await getDemandById(demandId);
+  if (!demand) throw new Error('Requirement not found.');
   const currentLowest = Number(demand.current_lowest_bid || demand.target_price);
 
-  try {
-    const { data, error } = await supabase
-      .from('buyer_demands')
-      .update({
-        procurement_mode: 'reverse_auction',
-        duration_hours: durationHours,
-        ends_at: endsAt,
-        current_lowest_bid: currentLowest,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', demandId)
-      .select()
-      .single();
+  const { data, error } = await supabase
+    .from('buyer_demands')
+    .update({
+      procurement_mode: 'reverse_auction',
+      duration_hours: durationHours,
+      ends_at: endsAt,
+      current_lowest_bid: currentLowest,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', demandId)
+    .select()
+    .single();
 
-    if (!error && data) return data;
-  } catch {}
-
-  const demands = getLocalDemands();
-  const dIdx = demands.findIndex((d) => d.id === demandId);
-  if (dIdx !== -1) {
-    demands[dIdx].procurement_mode = 'reverse_auction';
-    demands[dIdx].duration_hours = durationHours;
-    demands[dIdx].ends_at = endsAt;
-    demands[dIdx].current_lowest_bid = currentLowest;
-    saveLocalDemands(demands);
-    return demands[dIdx];
+  if (error || !data) {
+    throw new Error(error?.message || 'Failed to convert demand to live reverse auction.');
   }
+
+  return data;
 }

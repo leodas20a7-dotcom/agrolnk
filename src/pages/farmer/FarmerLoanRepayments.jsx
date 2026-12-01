@@ -94,7 +94,13 @@ export default function FarmerLoanRepayments({ currentUser, onNavigate }) {
   const repaidLoans = safeRequests.filter((r) => isSettledStatus(r.status));
 
   const totalActiveLiability = activeLoans
-    .filter((r) => r.status === 'approved' || r.status === 'disbursed' || r.status === 'active')
+    .filter(
+      (r) =>
+        r.status === 'disbursed' ||
+        r.status === 'escrow_secured' ||
+        r.status === 'active' ||
+        (r.status === 'approved' && Boolean(r.disbursedAt || r.escrowFunded))
+    )
     .reduce((sum, r) => {
       const mat = calculateLoanMaturity(r);
       return sum + mat.totalDue;

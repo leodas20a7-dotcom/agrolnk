@@ -43,6 +43,7 @@ export async function verifyPaymentOnServer({
   loanId = null,
   inspectionId = null,
   deliveryId = null,
+  receiptId = null,
 }) {
   if (!razorpay_payment_id) {
     throw new Error('Payment gateway response did not return a valid payment ID.');
@@ -60,6 +61,7 @@ export async function verifyPaymentOnServer({
       loan_id: loanId,
       inspection_id: inspectionId,
       delivery_id: deliveryId,
+      receipt_id: receiptId,
     },
   });
 
@@ -78,7 +80,7 @@ export async function verifyPaymentOnServer({
   throw new Error(verifyRes?.error || 'Server did not confirm payment verification.');
 }
 
-async function createServerRazorpayOrder({ paymentContext, amount, refId, receiptId, deliveryId, loanId }) {
+async function createServerRazorpayOrder({ paymentContext, amount, refId, receiptId, deliveryId, loanId, extendedDays }) {
   const { data, error } = await supabase.functions.invoke('razorpay-route', {
     body: {
       action: 'create_order',
@@ -88,6 +90,7 @@ async function createServerRazorpayOrder({ paymentContext, amount, refId, receip
       receiptId,
       deliveryId,
       loanId,
+      extendedDays,
     },
   });
 
@@ -379,6 +382,7 @@ export async function initiateRazorpayWarehouseRentCheckout({
       paymentContext: 'warehouse_rent',
       amount: payAmount,
       receiptId: inventory?.id || inventory?.receiptNumber,
+      extendedDays,
     });
   } catch (orderErr) {
     onFailure?.(orderErr);
@@ -430,6 +434,7 @@ export async function initiateRazorpayWarehouseRentCheckout({
           expectedAmountPaise: totalAmountInPaise,
           expectedCurrency: 'INR',
           paymentContext: 'warehouse_rent',
+          receiptId: inventory?.id || inventory?.receiptNumber || null,
         });
 
         onSuccess?.({
@@ -677,6 +682,7 @@ export async function initiateFinancierEscrowDisbursement({
           expectedAmountPaise: totalAmountInPaise,
           expectedCurrency: 'INR',
           paymentContext: 'institution_disbursement',
+          loanId: request?.id || request?.requestNumber || null,
         });
 
         onSuccess?.({
@@ -773,13 +779,14 @@ export async function initiateBuyerMarginDepositCheckout({
           throw new Error('Payment gateway response did not return a valid payment ID.');
         }
 
-        await verifyPaymentOnServer({
+        const verifyRes = await verifyPaymentOnServer({
           razorpay_order_id: response.razorpay_order_id || serverOrderId,
           razorpay_payment_id: response.razorpay_payment_id,
           razorpay_signature: response.razorpay_signature,
           expectedAmountPaise: totalAmountInPaise,
           expectedCurrency: 'INR',
           paymentContext: 'margin_deposit',
+          loanId: request?.id || request?.requestNumber || null,
         });
 
         onSuccess?.({
@@ -787,7 +794,9 @@ export async function initiateBuyerMarginDepositCheckout({
           razorpay_order_id: response.razorpay_order_id || serverOrderId,
           razorpay_signature: response.razorpay_signature,
           marginAmount: payMargin,
-          verified: true,
+          verified: Boolean(verifyRes?.verified),
+          serverUpdated: Boolean(verifyRes?.marginUpdated),
+          loanId: verifyRes?.loanId || request?.id || null,
         });
       } catch (err) {
         console.error('Buyer margin deposit payment verification failed:', err);

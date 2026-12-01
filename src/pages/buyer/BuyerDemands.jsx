@@ -90,7 +90,8 @@ export default function BuyerDemands({ currentUser, onNavigate }) {
 
   const handleAcceptOffer = async (offer) => {
     if (!selectedDemandOffers) return;
-    if (!window.confirm(`Accept this offer from ${offer.farmer_name} at ₹${offer.offer_price}/${offer.unit} and generate escrow contract?`)) {
+    const priceUnit = offer.price_unit || selectedDemandOffers?.price_unit || offer.unit;
+    if (!window.confirm(`Accept this offer from ${offer.farmer_name} at ₹${offer.offer_price}/${priceUnit} and generate escrow contract?`)) {
       return;
     }
 
@@ -405,7 +406,7 @@ export default function BuyerDemands({ currentUser, onNavigate }) {
                         )}
                         {isReverse && demand.bid_step && (
                           <div className="text-amber-700 font-medium">
-                            Bid Step: ₹{demand.bid_step}/{demand.unit}
+                            Bid Step: ₹{demand.bid_step}/{demand.price_unit || demand.unit}
                           </div>
                         )}
                       </div>
@@ -434,7 +435,7 @@ export default function BuyerDemands({ currentUser, onNavigate }) {
                           <span className={`text-lg font-extrabold ${isReverse ? 'text-amber-600' : 'text-emerald-700'}`}>
                             ₹{currentLow?.toLocaleString()}
                           </span>
-                          <span className="text-xs text-slate-500">/{demand.unit}</span>
+                          <span className="text-xs text-slate-500">/{demand.price_unit || demand.unit}</span>
                         </div>
                         {isReverse && demand.leading_bidder_name && (
                           <p className="text-[11px] text-emerald-600 font-medium">
@@ -507,7 +508,7 @@ export default function BuyerDemands({ currentUser, onNavigate }) {
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Target: ₹{selectedDemandOffers.target_price}/{selectedDemandOffers.unit} • Volume: {selectedDemandOffers.quantity} {selectedDemandOffers.unit}
+                    Target: ₹{selectedDemandOffers.target_price}/{selectedDemandOffers.price_unit || selectedDemandOffers.unit} • Volume: {selectedDemandOffers.quantity} {selectedDemandOffers.unit}
                   </p>
                 </div>
                 <button
@@ -578,7 +579,7 @@ export default function BuyerDemands({ currentUser, onNavigate }) {
                               <p className="text-[10px] text-slate-400 uppercase font-semibold">Quote Price</p>
                               <p className="text-lg font-extrabold text-emerald-700">
                                 ₹{offer.offer_price?.toLocaleString()}
-                                <span className="text-xs font-normal text-slate-500">/{offer.unit}</span>
+                                <span className="text-xs font-normal text-slate-500">/{offer.price_unit || selectedDemandOffers.price_unit || offer.unit}</span>
                               </p>
                             </div>
 

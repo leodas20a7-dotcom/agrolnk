@@ -13,7 +13,7 @@ DO $$
 DECLARE
     v_profile_id UUID;
     v_email TEXT := 'info@kanikho.com';
-    v_password TEXT := 'Kanikho@2026!Secure';  -- Default secure password
+    v_initial_password TEXT := NULLIF(TRIM(current_setting('agrolnk.initial_password', true)), '');
     v_encrypted_pw TEXT;
     v_existing_auth_id UUID;
     v_name TEXT;
@@ -31,15 +31,19 @@ BEGIN
         RAISE EXCEPTION 'Kanikho profile not found in public.profiles!';
     END IF;
 
-    -- 2. Encrypt the password using bcrypt
-    v_encrypted_pw := crypt(v_password, gen_salt('bf'));
-
-    -- 3. Check if account already exists in auth.users
+    -- 2. Check if account already exists in auth.users
     SELECT id INTO v_existing_auth_id 
     FROM auth.users 
     WHERE id = v_profile_id OR LOWER(email) = LOWER(v_email);
 
     IF v_existing_auth_id IS NULL THEN
+        -- Fail safely when creating a brand-new auth user without an explicit session-scoped password
+        IF v_initial_password IS NULL OR LENGTH(v_initial_password) < 12 THEN
+            RAISE EXCEPTION 'Initial account password not supplied. Set session parameter agrolnk.initial_password (>= 12 chars) or invite/create % in Supabase Auth Dashboard before running this script.', v_email;
+        END IF;
+
+        v_encrypted_pw := crypt(v_initial_password, gen_salt('bf'));
+
         -- Insert authentic auth record with the EXACT same ID as the profile
         INSERT INTO auth.users (
             instance_id,
@@ -95,10 +99,9 @@ BEGIN
         )
         ON CONFLICT (provider, provider_id) DO NOTHING;
     ELSE
-        -- Update password and ensure email matches
+        -- Preserve existing user password! Only sync email, metadata, and GoTrue token defaults
         UPDATE auth.users SET
             email = v_email,
-            encrypted_password = v_encrypted_pw,
             email_confirmed_at = COALESCE(email_confirmed_at, NOW()),
             confirmation_token = COALESCE(confirmation_token, ''),
             recovery_token = COALESCE(recovery_token, ''),

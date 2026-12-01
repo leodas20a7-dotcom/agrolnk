@@ -12,10 +12,10 @@ import {
 import Button from '../ui/Button';
 import Badge from '../ui/Badge';
 import FinancingStatusBadge from './FinancingStatusBadge';
-import { updateFinancingStatus, underwriteFinancingRequest, getFinancingRequestForOrder } from '../../utils/financing';
+import { updateFinancingStatus, getFinancingRequestForOrder } from '../../utils/financing';
 import { calculateOrderFinancials } from '../../utils/commission';
 import { initiateBuyerMarginDepositCheckout } from '../../utils/razorpayRouteClient';
-import { ensureOrderForFinancing } from '../../utils/orders';
+import { invalidateCache } from '../../utils/requestCache';
 
 export default function FinancingReviewModal({
   request,
@@ -31,6 +31,7 @@ export default function FinancingReviewModal({
   const [isUpdating, setIsUpdating] = useState(false);
   const [isPayingMargin, setIsPayingMargin] = useState(false);
   const [marginPaidSuccess, setMarginPaidSuccess] = useState(Boolean(request?.marginPaid));
+  const [marginError, setMarginError] = useState('');
 
   useEffect(() => {
     setActiveRequest(request);
@@ -109,46 +110,64 @@ export default function FinancingReviewModal({
 
   const handlePayMargin = async () => {
     setIsPayingMargin(true);
+    setMarginError('');
     try {
       await initiateBuyerMarginDepositCheckout({
         request: curr,
         marginAmount: marginDeposit,
         buyerUser: { name: curr.applicantName },
         onSuccess: async (res) => {
-          setMarginPaidSuccess(true);
-          setIsPayingMargin(false);
-          const targetKey = curr.id || curr.requestNumber || curr.orderNumber;
-          const updatedPayload = {
-            status: curr.status === 'disbursed' ? 'disbursed' : 'approved',
-            marginPaid: true,
-            escrowFunded: true,
-            marginPaidAt: new Date().toISOString(),
-            paymentId: res.razorpay_payment_id,
-            reviewNotes: `Buyer 20% margin deposit verified (Payment ID: ${res.razorpay_payment_id}).`,
-          };
-          const updated = await underwriteFinancingRequest(targetKey, updatedPayload);
-          const resolved = updated || { ...curr, ...updatedPayload };
-
-          // Materialize / update order in orders table and local cache as funded
           try {
-            await ensureOrderForFinancing(resolved, res);
-          } catch (orderErr) {
-            console.warn('ensureOrderForFinancing note:', orderErr);
+            if (!res?.serverUpdated) {
+              throw new Error(
+                `Payment captured (${res?.razorpay_payment_id || 'Ref pending'}), but server confirmation was incomplete. Please refresh or retry reconciliation.`
+              );
+            }
+
+            invalidateCache('financing:', 'orders:', 'notifications:', 'admin:');
+            const targetKey = curr.id || curr.requestNumber || curr.orderNumber;
+            const fresh = await getFinancingRequestForOrder(
+              targetKey,
+              curr.id || curr.requestNumber,
+              viewerRole
+            );
+            const resolved = fresh || {
+              ...curr,
+              marginPaid: true,
+              marginPaidAt: new Date().toISOString(),
+              paymentId: res.razorpay_payment_id,
+            };
+
+            setActiveRequest(resolved);
+            setMarginPaidSuccess(true);
+
+            try {
+              window.dispatchEvent(new CustomEvent('agrolnk_financing_updated', { detail: resolved }));
+              window.dispatchEvent(new CustomEvent('agrolnk_orders_updated'));
+              window.dispatchEvent(new Event('storage'));
+            } catch {}
+            onStatusUpdated?.(resolved);
+          } catch (confirmErr) {
+            console.error('Error confirming margin deposit state:', confirmErr);
+            setMarginError(
+              confirmErr?.message ||
+                `Payment was captured (${res?.razorpay_payment_id || 'unknown'}), but updating your loan status failed. Please refresh or contact support with your Payment ID.`
+            );
+          } finally {
+            setIsPayingMargin(false);
           }
-
-          try {
-            window.dispatchEvent(new CustomEvent('agrolnk_financing_updated', { detail: resolved }));
-            window.dispatchEvent(new Event('storage'));
-          } catch {}
-          onStatusUpdated?.(resolved);
         },
         onFailure: (err) => {
           console.warn('Payment dismissed or failed:', err);
+          if (err?.message && !err.message.toLowerCase().includes('closed')) {
+            setMarginError(err.message);
+          }
           setIsPayingMargin(false);
         },
       });
     } catch (err) {
       console.error('Error initiating margin checkout:', err);
+      setMarginError(err?.message || 'Failed to initiate margin deposit checkout.');
       setIsPayingMargin(false);
     }
   };
@@ -215,6 +234,11 @@ export default function FinancingReviewModal({
 
         {/* Modal Body */}
         <div className="p-5 space-y-4">
+          {marginError && (
+            <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold">
+              {marginError}
+            </div>
+          )}
           {/* Produce Summary */}
           <div className="p-4 rounded-2xl bg-[#F8FAF8] border border-[#E5EDE8] flex items-center justify-between">
             <div>

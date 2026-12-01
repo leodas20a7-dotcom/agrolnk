@@ -33,6 +33,19 @@ const corsHeaders = {
 // Razorpay API Base
 const RAZORPAY_API_BASE = "https://api.razorpay.com/v1";
 
+// Helper: Constant-time string comparison (prevents timing side-channels)
+function constantTimeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const bufA = enc.encode(String(a ?? ""));
+  const bufB = enc.encode(String(b ?? ""));
+  const len = Math.max(bufA.length, bufB.length);
+  let diff = bufA.length ^ bufB.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (bufA[i] ?? 0) ^ (bufB[i] ?? 0);
+  }
+  return diff === 0;
+}
+
 // Helper: HMAC SHA-256 Signature Verification
 async function verifyHmacSha256(secret: string, payload: string, expectedSignature: string): Promise<boolean> {
   const encoder = new TextEncoder();
@@ -48,7 +61,7 @@ async function verifyHmacSha256(secret: string, payload: string, expectedSignatu
   const signatureHex = Array.from(new Uint8Array(signatureBytes))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
-  return signatureHex === expectedSignature;
+  return constantTimeEqual(signatureHex, String(expectedSignature || "").trim());
 }
 
 // Helper: Base64 Basic Auth Header for Razorpay
@@ -390,6 +403,9 @@ serve(async (req: Request) => {
         if (!["approved", "disbursed", "escrow_secured", "active"].includes(loan.status || "")) {
           throw new Error(`Loan is not in an active repayable state (status: ${loan.status}).`);
         }
+        if (loan.status === "approved" && !loan.disbursed_at && !loan.escrow_funded) {
+          throw new Error("Loan has not been disbursed yet and cannot be repaid.");
+        }
 
         const principal = Number(loan.approved_amount || loan.offered_amount || loan.requested_amount || 0);
         if (!Number.isFinite(principal) || principal <= 0) {
@@ -447,46 +463,190 @@ serve(async (req: Request) => {
         );
       }
 
-      // General Auxiliary Escrow / Rent / Freight / Margin Order Creation
+      // Server-Authoritative Auxiliary Escrow / Rent / Freight / Margin Order Creation
       if (
         payment_context === "warehouse_rent" ||
         payment_context === "transport_escrow" ||
         payment_context === "institution_disbursement" ||
         payment_context === "margin_deposit"
       ) {
-        let authAmountRupees = Number(body.amount || 0);
-        const refId = body.receiptId || body.deliveryId || body.loanId || body.refId || "";
+        let orderAmountPaise = 0;
+        let resolvedRefId = "";
+        let extendedDaysNote = "";
 
-        if (payment_context === "warehouse_rent" && refId) {
-          let { data: wh } = await supabase
-            .from("warehouse_receipts")
-            .select("id, farmer_id, storage_fee_monthly, receipt_number")
-            .eq("id", refId)
+        if (payment_context === "transport_escrow") {
+          const targetDeliveryId = String(body.deliveryId || body.delivery_id || body.refId || "").trim();
+          if (!targetDeliveryId) {
+            throw new Error("A valid deliveryId is required for transport_escrow payment.");
+          }
+
+          let { data: dlv, error: dlvErr } = await supabase
+            .from("deliveries")
+            .select("id, delivery_number, buyer_id, farmer_id, freight_payer_id, freight_base_amount, freight_amount, freight_escrow_status, status")
+            .eq("id", targetDeliveryId)
             .maybeSingle();
-          if (!wh) {
+
+          if (!dlvErr && !dlv) {
+            const byNum = await supabase
+              .from("deliveries")
+              .select("id, delivery_number, buyer_id, farmer_id, freight_payer_id, freight_base_amount, freight_amount, freight_escrow_status, status")
+              .eq("delivery_number", targetDeliveryId)
+              .maybeSingle();
+            dlv = byNum.data;
+            dlvErr = byNum.error;
+          }
+
+          if (dlvErr || !dlv) {
+            throw new Error("Delivery record not found for freight escrow payment.");
+          }
+
+          if (
+            callerRole !== "admin" &&
+            dlv.buyer_id !== callerUser.id &&
+            dlv.farmer_id !== callerUser.id &&
+            dlv.freight_payer_id !== callerUser.id
+          ) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Forbidden: You are not authorized to fund freight escrow for this delivery." }),
+              { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          if (["escrow_locked", "released"].includes(dlv.freight_escrow_status || "")) {
+            throw new Error("Freight escrow for this delivery is already funded.");
+          }
+
+          const baseFare = Number(dlv.freight_base_amount || dlv.freight_amount || 0);
+          if (!Number.isFinite(baseFare) || baseFare <= 0) {
+            throw new Error("Invalid or unquoted freight amount on delivery record.");
+          }
+
+          const consignorFee = Math.round(baseFare * 0.0025 * 100) / 100;
+          const totalFreightDeposit = Math.round((baseFare + consignorFee) * 100) / 100;
+          orderAmountPaise = Math.round(totalFreightDeposit * 100);
+          resolvedRefId = dlv.id;
+        } else if (payment_context === "warehouse_rent") {
+          const targetReceiptId = String(body.receiptId || body.receipt_id || body.refId || "").trim();
+          if (!targetReceiptId) {
+            throw new Error("A valid receiptId is required for warehouse_rent payment.");
+          }
+
+          let { data: wh, error: whErr } = await supabase
+            .from("warehouse_receipts")
+            .select("id, receipt_number, farmer_id, storage_fee_monthly, total_quantity, assayed_quality")
+            .eq("id", targetReceiptId)
+            .maybeSingle();
+
+          if (!whErr && !wh) {
             const byNum = await supabase
               .from("warehouse_receipts")
-              .select("id, farmer_id, storage_fee_monthly, receipt_number")
-              .eq("receipt_number", refId)
+              .select("id, receipt_number, farmer_id, storage_fee_monthly, total_quantity, assayed_quality")
+              .eq("receipt_number", targetReceiptId)
               .maybeSingle();
             wh = byNum.data;
+            whErr = byNum.error;
           }
-          if (wh && callerRole !== "admin" && wh.farmer_id && wh.farmer_id !== callerUser.id) {
+
+          if (whErr || !wh) {
+            throw new Error("Warehouse receipt record not found for storage rent payment.");
+          }
+
+          if (callerRole !== "admin" && wh.farmer_id && wh.farmer_id !== callerUser.id) {
             return new Response(
               JSON.stringify({ success: false, error: "Forbidden: You can only pay rent for your own storage lot." }),
               { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
             );
           }
-          if (!(authAmountRupees > 0) && wh?.storage_fee_monthly) {
-            authAmountRupees = Number(wh.storage_fee_monthly);
+
+          const rawDays = body.extendedDays ?? wh.assayed_quality?.storageDays ?? 30;
+          const days = Math.round(Number(rawDays));
+          if (!Number.isFinite(days) || days < 1 || days > 3650) {
+            throw new Error("Invalid storage extension days for warehouse_rent.");
           }
+
+          const fallbackMonthly = Number(wh.total_quantity || 0) > 0
+            ? Math.round((Number(wh.total_quantity) / 1000) * 350)
+            : 700;
+          const monthlyRate = Number(wh.storage_fee_monthly || wh.assayed_quality?.quotedMonthlyRent || fallbackMonthly);
+          if (!Number.isFinite(monthlyRate) || monthlyRate <= 0) {
+            throw new Error("Invalid monthly storage fee on warehouse receipt.");
+          }
+
+          const baseRent = Math.round((monthlyRate / 30) * days);
+          const depositorFee = Math.round(baseRent * 0.0025 * 100) / 100;
+          const totalDepositorPayable = Math.round((baseRent + depositorFee) * 100) / 100;
+          orderAmountPaise = Math.round(totalDepositorPayable * 100);
+          resolvedRefId = wh.id;
+          extendedDaysNote = String(days);
+        } else if (payment_context === "institution_disbursement" || payment_context === "margin_deposit") {
+          const targetLoanId = String(body.loanId || body.loan_id || body.refId || "").trim();
+          if (!targetLoanId) {
+            throw new Error(`A valid loanId is required for ${payment_context} payment.`);
+          }
+
+          let { data: loan, error: loanErr } = await supabase
+            .from("financing_requests")
+            .select("id, request_number, applicant_id, financier_id, transaction_value, approved_amount, offered_amount, requested_amount, margin_paid, status")
+            .eq("id", targetLoanId)
+            .maybeSingle();
+
+          if (!loanErr && !loan) {
+            const byNum = await supabase
+              .from("financing_requests")
+              .select("id, request_number, applicant_id, financier_id, transaction_value, approved_amount, offered_amount, requested_amount, margin_paid, status")
+              .eq("request_number", targetLoanId)
+              .maybeSingle();
+            loan = byNum.data;
+            loanErr = byNum.error;
+          }
+
+          if (loanErr || !loan) {
+            throw new Error(`Financing request not found for ${payment_context}.`);
+          }
+
+          const sanctionedAmount = Number(loan.approved_amount || loan.offered_amount || loan.requested_amount || 0);
+          if (!Number.isFinite(sanctionedAmount) || sanctionedAmount <= 0) {
+            throw new Error("Invalid loan sanctioned amount.");
+          }
+
+          if (payment_context === "institution_disbursement") {
+            const isAssignedFinancier = loan.financier_id
+              ? loan.financier_id === callerUser.id
+              : callerRole === "financier";
+            if (callerRole !== "admin" && !isAssignedFinancier) {
+              return new Response(
+                JSON.stringify({ success: false, error: "Forbidden: Only the assigned financial institution can disburse this loan." }),
+                { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+              );
+            }
+            if (["disbursed", "repaid", "settled", "rejected", "cancelled"].includes(loan.status || "")) {
+              throw new Error(`Cannot disburse loan in ${loan.status} status.`);
+            }
+            orderAmountPaise = Math.round(sanctionedAmount * 100);
+          } else {
+            if (callerRole !== "admin" && loan.applicant_id && loan.applicant_id !== callerUser.id) {
+              return new Response(
+                JSON.stringify({ success: false, error: "Forbidden: You can only pay the margin deposit for your own financing request." }),
+                { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+              );
+            }
+            if (loan.margin_paid === true) {
+              throw new Error("Margin deposit for this financing request has already been paid.");
+            }
+            const txValue = Number(loan.transaction_value || 0);
+            const marginRupees = Math.max(0, Math.round((txValue - sanctionedAmount) * 100) / 100);
+            if (!Number.isFinite(marginRupees) || marginRupees <= 0) {
+              throw new Error("Invalid buyer margin deposit amount on financing request.");
+            }
+            orderAmountPaise = Math.round(marginRupees * 100);
+          }
+          resolvedRefId = loan.id;
         }
 
-        if (!Number.isFinite(authAmountRupees) || authAmountRupees <= 0) {
-          throw new Error(`Invalid payment amount for ${payment_context}.`);
+        if (!Number.isFinite(orderAmountPaise) || orderAmountPaise <= 0) {
+          throw new Error(`Invalid server-computed payment amount for ${payment_context}.`);
         }
 
-        const orderAmountPaise = Math.round(authAmountRupees * 100);
         const rzpRes = await fetch(`${RAZORPAY_API_BASE}/orders`, {
           method: "POST",
           headers: {
@@ -500,8 +660,9 @@ serve(async (req: Request) => {
             notes: {
               platform: "AgrowLink",
               payment_context,
-              ref_id: String(refId || ""),
+              ref_id: resolvedRefId,
               payer_id: callerUser.id,
+              ...(extendedDaysNote ? { extended_days: extendedDaysNote } : {}),
             },
           }),
         });
@@ -859,12 +1020,32 @@ serve(async (req: Request) => {
         );
       }
 
-      // Issue 3: Payment Capture Verification (Strictly captured only)
+      // Issue 3: Payment Capture Verification (Strictly captured only) & Order/Payment Binding
       if (payData.status !== "captured") {
         return new Response(
           JSON.stringify({
             success: false,
             error: `Payment is not in captured status on gateway (status: ${payData.status}). Only captured payments can fund escrow.`,
+          }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      if (payData.id && payData.id !== razorpay_payment_id) {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: "Payment ID mismatch between gateway record and verification request.",
+          }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      if (payData.order_id && payData.order_id !== razorpay_order_id) {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: "Payment does not belong to the specified Razorpay order.",
           }),
           { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
@@ -895,6 +1076,7 @@ serve(async (req: Request) => {
       let transferId = null;
       let loanUpdated = false;
       let verifiedLoanId = null;
+      let marginUpdated = false;
       let inspectionUpdated = false;
       let verifiedInspectionId = null;
       if (
@@ -1086,26 +1268,70 @@ serve(async (req: Request) => {
         }
 
         const paidRupees = Math.round(Number(payData.amount)) / 100;
-        const nowIso = new Date().toISOString();
 
-        if (!["repaid", "settled"].includes(loan.status || "")) {
-          const { error: loanUpdateErr } = await supabase
-            .from("financing_requests")
-            .update({
-              status: "repaid",
-              repaid_at: nowIso,
-              repayment_method: "razorpay",
-              repayment_transaction_id: razorpay_payment_id,
-              repayment_amount: paidRupees,
-              repayment_principal: principal,
-              repayment_interest: interest,
-              repayment_notes: `Verified Razorpay loan settlement (Payment ID: ${razorpay_payment_id}, Order ID: ${razorpay_order_id}).`,
-              updated_at: nowIso,
-            })
-            .eq("id", loan.id);
+        // Prevent transaction ID replay across other financing requests
+        const { data: replayLoan } = await supabase
+          .from("financing_requests")
+          .select("id")
+          .eq("repayment_transaction_id", razorpay_payment_id)
+          .neq("id", loan.id)
+          .limit(1)
+          .maybeSingle();
 
-          if (loanUpdateErr) {
-            throw new Error(`Failed to persist verified loan repayment status: ${loanUpdateErr.message}`);
+        if (replayLoan) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: "Duplicate payment reference: this Razorpay payment has already been applied to another loan.",
+            }),
+            { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+
+        if (["repaid", "settled", "closed"].includes(loan.status || "")) {
+          if (loan.repayment_transaction_id && loan.repayment_transaction_id !== razorpay_payment_id) {
+            return new Response(
+              JSON.stringify({
+                success: false,
+                error: "This loan has already been repaid with another transaction.",
+              }),
+              { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+          // Idempotent re-verification of the same repayment transaction
+        } else {
+          if (!["approved", "disbursed", "escrow_secured", "active"].includes(loan.status || "")) {
+            return new Response(
+              JSON.stringify({
+                success: false,
+                error: `Loan is not in an active repayable state (status: ${loan.status}).`,
+              }),
+              { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          if (loan.status === "approved" && !loan.disbursed_at && !loan.escrow_funded) {
+            return new Response(
+              JSON.stringify({
+                success: false,
+                error: "Loan has not been disbursed yet and cannot be repaid.",
+              }),
+              { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          const { error: repayRpcErr } = await supabase.rpc("repay_loan_atomic", {
+            p_request_id: loan.id,
+            p_amount: paidRupees,
+            p_principal: principal,
+            p_interest: interest,
+            p_txn_id: razorpay_payment_id,
+            p_method: "razorpay",
+            p_notes: `Verified Razorpay loan settlement (Payment ID: ${razorpay_payment_id}, Order ID: ${razorpay_order_id}).`,
+          });
+
+          if (repayRpcErr) {
+            throw new Error(`Failed to persist verified loan repayment settlement: ${repayRpcErr.message}`);
           }
         }
 
@@ -1237,86 +1463,355 @@ serve(async (req: Request) => {
         payment_context === "institution_disbursement" ||
         payment_context === "margin_deposit"
       ) {
-        const expectedPaise = Number(body.expected_amount_paise || 0);
-        if (expectedPaise > 0 && Math.abs(Number(payData.amount) - expectedPaise) > 2) {
+        const orderRes = await fetch(`${RAZORPAY_API_BASE}/orders/${razorpay_order_id}`, {
+          method: "GET",
+          headers: {
+            Authorization: getRazorpayAuthHeader(razorpayKeyId, razorpayKeySecret),
+            "Content-Type": "application/json",
+          },
+        });
+
+        if (!orderRes.ok) {
+          const orderErrData = await orderRes.json().catch(() => ({}));
           return new Response(
             JSON.stringify({
               success: false,
-              error: `Payment amount mismatch for ${payment_context}: expected ${expectedPaise} paise, captured ${payData.amount} paise.`,
+              error: `Failed to verify Razorpay ${payment_context} order: ${orderErrData.error?.description || orderRes.statusText}`,
+            }),
+            { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+
+        const rzpOrderData = await orderRes.json();
+        const orderContext = rzpOrderData?.notes?.payment_context || null;
+        const orderRefId = String(rzpOrderData?.notes?.ref_id || "").trim();
+
+        if (orderContext !== payment_context || !orderRefId) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: `Razorpay order is not bound to an AgrowLink ${payment_context} payment.`,
             }),
             { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
           );
         }
 
         if (payment_context === "transport_escrow") {
-          let targetDeliveryId = body.delivery_id || body.deliveryId || null;
-          if (!targetDeliveryId) {
-            const ordRes = await fetch(`${RAZORPAY_API_BASE}/orders/${razorpay_order_id}`, {
-              method: "GET",
-              headers: {
-                Authorization: getRazorpayAuthHeader(razorpayKeyId, razorpayKeySecret),
-                "Content-Type": "application/json",
-              },
-            });
-            if (ordRes.ok) {
-              const ordJson = await ordRes.json();
-              targetDeliveryId = ordJson?.notes?.ref_id || null;
-            }
-          }
+          const requestedDeliveryId = String(body.delivery_id || body.deliveryId || "").trim();
+          let { data: dlv, error: dlvErr } = await supabase
+            .from("deliveries")
+            .select("*")
+            .eq("id", orderRefId)
+            .maybeSingle();
 
-          if (targetDeliveryId) {
-            let { data: dlv } = await supabase
+          if (!dlvErr && !dlv) {
+            const byNum = await supabase
               .from("deliveries")
               .select("*")
-              .eq("id", targetDeliveryId)
+              .eq("delivery_number", orderRefId)
               .maybeSingle();
-            if (!dlv) {
-              const byNum = await supabase
-                .from("deliveries")
-                .select("*")
-                .eq("delivery_number", targetDeliveryId)
-                .maybeSingle();
-              dlv = byNum.data;
-            }
+            dlv = byNum.data;
+            dlvErr = byNum.error;
+          }
 
-            if (dlv && callerRole !== "admin" && dlv.buyer_id !== callerUser.id && dlv.farmer_id !== callerUser.id && dlv.freight_payer_id !== callerUser.id) {
+          if (dlvErr || !dlv) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Associated delivery record not found for freight escrow verification." }),
+              { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          if (requestedDeliveryId && requestedDeliveryId !== dlv.id && requestedDeliveryId !== dlv.delivery_number) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Delivery ID mismatch between verification request and payment order." }),
+              { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          if (callerRole !== "admin" && dlv.buyer_id !== callerUser.id && dlv.farmer_id !== callerUser.id && dlv.freight_payer_id !== callerUser.id) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Forbidden: You are not authorized to fund freight escrow for this delivery." }),
+              { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          const baseFare = Number(dlv.freight_base_amount || dlv.freight_amount || 0);
+          if (!Number.isFinite(baseFare) || baseFare <= 0) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Invalid freight amount on delivery record." }),
+              { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          const consignorFee = Math.round(baseFare * 0.0025 * 100) / 100;
+          const totalFreightDeposit = Math.round((baseFare + consignorFee) * 100) / 100;
+          const authoritativePaise = Math.round(totalFreightDeposit * 100);
+
+          if (Math.abs(Number(payData.amount) - authoritativePaise) > 2) {
+            return new Response(
+              JSON.stringify({
+                success: false,
+                error: `Payment amount mismatch for transport_escrow: expected ${authoritativePaise} paise, captured ${payData.amount} paise.`,
+              }),
+              { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          // Idempotency & Replay Prevention: check if this payment ID was already used
+          const { data: existingUtrDelivery } = await supabase
+            .from("deliveries")
+            .select("id")
+            .eq("freight_bank_utr", razorpay_payment_id)
+            .neq("id", dlv.id)
+            .limit(1)
+            .maybeSingle();
+
+          if (existingUtrDelivery) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Duplicate payment reference: this Razorpay payment has already been applied to another delivery." }),
+              { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          if (dlv.freight_escrow_status === "escrow_locked" && dlv.freight_bank_utr === razorpay_payment_id) {
+            // Already verified idempotently — skip duplicate DB update
+          } else if (["escrow_locked", "released"].includes(dlv.freight_escrow_status || "")) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Freight escrow for this delivery has already been funded with another payment." }),
+              { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          } else {
+            const paidRupees = Math.round(Number(payData.amount)) / 100;
+            const transporterFee = Math.round(baseFare * 0.0025 * 100) / 100;
+            const netTransporterPayout = Math.round((baseFare - transporterFee) * 100) / 100;
+            const nowIso = new Date().toISOString();
+
+            const { error: dlvUpdateErr } = await supabase
+              .from("deliveries")
+              .update({
+                freight_escrow_status: "escrow_locked",
+                freight_payer_id: callerUser.id,
+                freight_payer_role: callerRole || "buyer",
+                freight_base_amount: baseFare,
+                consignor_freight_fee: consignorFee,
+                total_freight_payable: paidRupees,
+                transporter_commission_fee: transporterFee,
+                transporter_net_payout: netTransporterPayout,
+                freight_payment_mode: "direct_razorpay",
+                freight_bank_utr: razorpay_payment_id,
+                freight_deposited_at: nowIso,
+                status: "assigned",
+                updated_at: nowIso,
+              })
+              .eq("id", dlv.id)
+              .neq("freight_escrow_status", "escrow_locked");
+
+            if (dlvUpdateErr) {
+              throw new Error(`Failed to persist verified freight escrow lock: ${dlvUpdateErr.message}`);
+            }
+          }
+        } else if (payment_context === "warehouse_rent") {
+          const requestedReceiptId = String(body.receipt_id || body.receiptId || "").trim();
+          let { data: wh, error: whErr } = await supabase
+            .from("warehouse_receipts")
+            .select("id, receipt_number, farmer_id, storage_fee_monthly, total_quantity, assayed_quality, rent_payment_history")
+            .eq("id", orderRefId)
+            .maybeSingle();
+
+          if (!whErr && !wh) {
+            const byNum = await supabase
+              .from("warehouse_receipts")
+              .select("id, receipt_number, farmer_id, storage_fee_monthly, total_quantity, assayed_quality, rent_payment_history")
+              .eq("receipt_number", orderRefId)
+              .maybeSingle();
+            wh = byNum.data;
+            whErr = byNum.error;
+          }
+
+          if (whErr || !wh) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Associated warehouse receipt not found for rent verification." }),
+              { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          if (requestedReceiptId && requestedReceiptId !== wh.id && requestedReceiptId !== wh.receipt_number) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Receipt ID mismatch between verification request and payment order." }),
+              { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          if (callerRole !== "admin" && wh.farmer_id && wh.farmer_id !== callerUser.id) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Forbidden: You are not authorized to verify rent payment for this storage lot." }),
+              { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          const days = Math.round(Number(rzpOrderData?.notes?.extended_days || body.extendedDays || wh.assayed_quality?.storageDays || 30));
+          const fallbackMonthly = Number(wh.total_quantity || 0) > 0
+            ? Math.round((Number(wh.total_quantity) / 1000) * 350)
+            : 700;
+          const monthlyRate = Number(wh.storage_fee_monthly || wh.assayed_quality?.quotedMonthlyRent || fallbackMonthly);
+          const baseRent = Math.round((monthlyRate / 30) * days);
+          const depositorFee = Math.round(baseRent * 0.0025 * 100) / 100;
+          const totalDepositorPayable = Math.round((baseRent + depositorFee) * 100) / 100;
+          const authoritativePaise = Math.round(totalDepositorPayable * 100);
+
+          if (!Number.isFinite(authoritativePaise) || authoritativePaise <= 0 || Math.abs(Number(payData.amount) - authoritativePaise) > 2) {
+            return new Response(
+              JSON.stringify({
+                success: false,
+                error: `Payment amount mismatch for warehouse_rent: expected ${authoritativePaise} paise, captured ${payData.amount} paise.`,
+              }),
+              { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          // Idempotent check: if already recorded in rent_payment_history, return verified cleanly without error
+          const history = Array.isArray(wh.rent_payment_history) ? wh.rent_payment_history : [];
+          const alreadyRecordedHere = history.some((entry: any) => entry?.transactionRef === razorpay_payment_id);
+          if (!alreadyRecordedHere) {
+            // Ensure this payment_id was not used on another receipt
+            const { data: otherReceipts } = await supabase
+              .from("warehouse_receipts")
+              .select("id, rent_payment_history")
+              .neq("id", wh.id)
+              .limit(100);
+            const usedElsewhere = Array.isArray(otherReceipts) && otherReceipts.some((r: any) =>
+              Array.isArray(r.rent_payment_history) && r.rent_payment_history.some((e: any) => e?.transactionRef === razorpay_payment_id)
+            );
+            if (usedElsewhere) {
               return new Response(
-                JSON.stringify({ success: false, error: "Forbidden: You are not authorized to fund freight escrow for this delivery." }),
+                JSON.stringify({ success: false, error: "Duplicate payment reference: this Razorpay payment has already been applied to another warehouse receipt." }),
+                { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+              );
+            }
+          }
+        } else if (payment_context === "institution_disbursement" || payment_context === "margin_deposit") {
+          const requestedLoanId = String(body.loan_id || body.loanId || "").trim();
+          let { data: loan, error: loanErr } = await supabase
+            .from("financing_requests")
+            .select("*")
+            .eq("id", orderRefId)
+            .maybeSingle();
+
+          if (!loanErr && !loan) {
+            const byNum = await supabase
+              .from("financing_requests")
+              .select("*")
+              .eq("request_number", orderRefId)
+              .maybeSingle();
+            loan = byNum.data;
+            loanErr = byNum.error;
+          }
+
+          if (loanErr || !loan) {
+            return new Response(
+              JSON.stringify({ success: false, error: `Associated financing record not found for ${payment_context} verification.` }),
+              { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          if (requestedLoanId && requestedLoanId !== loan.id && requestedLoanId !== loan.request_number) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Loan ID mismatch between verification request and payment order." }),
+              { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          const sanctionedAmount = Number(loan.approved_amount || loan.offered_amount || loan.requested_amount || 0);
+          let authoritativePaise = 0;
+
+          if (payment_context === "institution_disbursement") {
+            const isAssignedFinancier = loan.financier_id
+              ? loan.financier_id === callerUser.id
+              : callerRole === "financier";
+            if (callerRole !== "admin" && !isAssignedFinancier) {
+              return new Response(
+                JSON.stringify({ success: false, error: "Forbidden: Only the assigned financial institution can verify loan disbursement." }),
                 { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
               );
             }
-
-            if (dlv) {
-              const paidRupees = Math.round(Number(payData.amount)) / 100;
-              const baseFare = Number(dlv.freight_base_amount || dlv.freight_amount || 0) || Math.round((paidRupees / 1.0025) * 100) / 100;
-              const consignorFee = Math.round(baseFare * 0.0025 * 100) / 100;
-              const transporterFee = Math.round(baseFare * 0.0025 * 100) / 100;
-              const netTransporterPayout = Math.round((baseFare - transporterFee) * 100) / 100;
-              const nowIso = new Date().toISOString();
-
-              const { error: dlvUpdateErr } = await supabase
-                .from("deliveries")
-                .update({
-                  freight_escrow_status: "escrow_locked",
-                  freight_payer_id: callerUser.id,
-                  freight_payer_role: callerRole || "buyer",
-                  freight_base_amount: baseFare,
-                  consignor_freight_fee: consignorFee,
-                  total_freight_payable: paidRupees,
-                  transporter_commission_fee: transporterFee,
-                  transporter_net_payout: netTransporterPayout,
-                  freight_payment_mode: "direct_razorpay",
-                  freight_bank_utr: razorpay_payment_id,
-                  freight_deposited_at: nowIso,
-                  status: "assigned",
-                  updated_at: nowIso,
-                })
-                .eq("id", dlv.id);
-
-              if (dlvUpdateErr) {
-                throw new Error(`Failed to persist verified freight escrow lock: ${dlvUpdateErr.message}`);
-              }
+            authoritativePaise = Math.round(sanctionedAmount * 100);
+          } else {
+            if (callerRole !== "admin" && loan.applicant_id && loan.applicant_id !== callerUser.id) {
+              return new Response(
+                JSON.stringify({ success: false, error: "Forbidden: You are not authorized to verify margin deposit for another user's loan." }),
+                { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+              );
             }
+            const txValue = Number(loan.transaction_value || 0);
+            const marginRupees = Math.max(0, Math.round((txValue - sanctionedAmount) * 100) / 100);
+            authoritativePaise = Math.round(marginRupees * 100);
+          }
+
+          if (!Number.isFinite(authoritativePaise) || authoritativePaise <= 0 || Math.abs(Number(payData.amount) - authoritativePaise) > 2) {
+            return new Response(
+              JSON.stringify({
+                success: false,
+                error: `Payment amount mismatch for ${payment_context}: expected ${authoritativePaise} paise, captured ${payData.amount} paise.`,
+              }),
+              { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          // Replay prevention across other financing requests
+          const { data: existingLoanPay } = await supabase
+            .from("financing_requests")
+            .select("id")
+            .eq("payment_id", razorpay_payment_id)
+            .neq("id", loan.id)
+            .limit(1)
+            .maybeSingle();
+
+          if (existingLoanPay) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Duplicate payment reference: this Razorpay payment has already been applied to another loan." }),
+              { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          if (
+            payment_context === "institution_disbursement" &&
+            ["disbursed", "repaid", "settled"].includes(loan.status || "") &&
+            loan.payment_id &&
+            loan.payment_id !== razorpay_payment_id
+          ) {
+            return new Response(
+              JSON.stringify({ success: false, error: "This loan has already been disbursed with another payment." }),
+              { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          if (
+            payment_context === "margin_deposit" &&
+            loan.margin_paid === true &&
+            loan.payment_id &&
+            loan.payment_id !== razorpay_payment_id
+          ) {
+            return new Response(
+              JSON.stringify({ success: false, error: "Margin deposit for this loan has already been paid with another payment." }),
+              { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          if (payment_context === "margin_deposit") {
+            const paidRupees = Math.round(Number(payData.amount)) / 100;
+            const { error: marginRpcErr } = await supabase.rpc("record_buyer_margin_deposit_atomic", {
+              p_loan_id: loan.id,
+              p_payment_id: razorpay_payment_id,
+              p_paid_amount: paidRupees,
+              p_notes: `Buyer 20% margin deposit verified (Payment ID: ${razorpay_payment_id}, Order ID: ${razorpay_order_id}).`,
+            });
+
+            if (marginRpcErr) {
+              throw new Error(`Failed to persist verified margin deposit: ${marginRpcErr.message}`);
+            }
+
+            marginUpdated = true;
+            verifiedLoanId = loan.id;
           }
         }
       }
@@ -1327,6 +1822,7 @@ serve(async (req: Request) => {
           verified: true,
           transferId,
           loanUpdated,
+          marginUpdated,
           loanId: verifiedLoanId,
           inspectionUpdated,
           inspectionId: verifiedInspectionId,
@@ -1339,37 +1835,84 @@ serve(async (req: Request) => {
     }
 
     // =========================================================================
-    // ACTION 3: RELEASE ROUTE TRANSFER HOLD (Server-Side Delivery OTP & Role Authorization)
+    // ACTION 3: RELEASE ROUTE TRANSFER HOLD (Server-Side delivery_pins Vault & Safe Filters)
     // =========================================================================
     if (action === "release_hold") {
       const { orderNumber, otpCode } = body;
 
-      const cleanOtp = String(otpCode || "").trim();
-      if (!cleanOtp || cleanOtp.length < 4) {
-        throw new Error("Invalid delivery confirmation OTP code format.");
+      const cleanOrderRef = String(orderNumber || "").trim();
+      if (!cleanOrderRef || cleanOrderRef.length > 100 || !/^[A-Za-z0-9_#-]+$/.test(cleanOrderRef)) {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: "Invalid order reference format.",
+          }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
       }
 
-      const { data: order, error: orderErr } = await supabase
+      const cleanOtp = String(otpCode || "").trim();
+      const isAdmin = callerRole === "admin";
+      if (!isAdmin && (!cleanOtp || cleanOtp.length < 4)) {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: "Invalid delivery confirmation OTP code format.",
+          }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      // Safe parameterized .eq() lookups (no PostgREST .or() string interpolation)
+      let { data: order, error: orderErr } = await supabase
         .from("orders")
         .select("*")
-        .or(`order_number.eq.${orderNumber},id.eq.${orderNumber}`)
-        .single();
-
-      if (orderErr || !order) {
-        throw new Error("Order not found for settlement release.");
-      }
-
-      // Issue 10: Perform Caller Authorization BEFORE returning any escrow status or figures
-      const isAdmin = callerRole === "admin";
-      const isAssignedBuyer = order.buyer_id === callerUser?.id;
-
-      const { data: delivery } = await supabase
-        .from("deliveries")
-        .select("delivery_otp, status, transporter_id")
-        .or(`order_id.eq.${order.id},order_number.eq.${order.order_number}`)
+        .eq("order_number", cleanOrderRef)
         .maybeSingle();
 
-      const isAssignedTransporter = delivery?.transporter_id === callerUser?.id;
+      if (!orderErr && !order) {
+        const byId = await supabase
+          .from("orders")
+          .select("*")
+          .eq("id", cleanOrderRef)
+          .maybeSingle();
+        order = byId.data;
+        orderErr = byId.error;
+      }
+
+      if (orderErr || !order) {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: "Order not found for settlement release.",
+          }),
+          { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      // Look up linked delivery safely via parameterized .eq()
+      let { data: delivery, error: dlvErr } = await supabase
+        .from("deliveries")
+        .select("id, order_id, order_number, status, transporter_id, buyer_id, farmer_id")
+        .eq("order_id", order.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!dlvErr && !delivery && order.order_number) {
+        const dlvByNum = await supabase
+          .from("deliveries")
+          .select("id, order_id, order_number, status, transporter_id, buyer_id, farmer_id")
+          .eq("order_number", order.order_number)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        delivery = dlvByNum.data;
+        dlvErr = dlvByNum.error;
+      }
+
+      const isAssignedBuyer = Boolean(order.buyer_id && order.buyer_id === callerUser?.id);
+      const isAssignedTransporter = Boolean(delivery?.transporter_id && delivery.transporter_id === callerUser?.id);
 
       if (!isAdmin && !isAssignedBuyer && !isAssignedTransporter) {
         return new Response(
@@ -1381,7 +1924,7 @@ serve(async (req: Request) => {
         );
       }
 
-      // Check order escrow state AFTER authorization check
+      // Idempotent return if escrow is already released
       if (order.escrow_status === "released") {
         return new Response(
           JSON.stringify({
@@ -1396,46 +1939,155 @@ serve(async (req: Request) => {
       }
 
       if (order.escrow_status !== "funded" && order.escrow_status !== "held") {
-        throw new Error(`Cannot release escrow in current state: ${order.escrow_status}. Order funds must be locked in escrow first.`);
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: `Cannot release escrow in current state: ${order.escrow_status}. Order funds must be locked in escrow first.`,
+          }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
       }
 
-      // Enforce Delivery OTP verification for non-admin callers
+      // Enforce Delivery OTP verification against private public.delivery_pins vault for non-admin callers
       if (!isAdmin) {
-        if (!delivery?.delivery_otp || String(delivery.delivery_otp).trim() !== cleanOtp) {
-          throw new Error("Security Violation: Delivery OTP verification failed. Settlement release rejected.");
+        if (!delivery?.id) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: "Associated delivery record not found for OTP verification.",
+            }),
+            { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+
+        const { data: pinRecord, error: pinErr } = await supabase
+          .from("delivery_pins")
+          .select("delivery_id, delivery_otp, failed_attempts, locked_until")
+          .eq("delivery_id", delivery.id)
+          .maybeSingle();
+
+        if (pinErr || !pinRecord || !pinRecord.delivery_otp) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: "Delivery security PIN record is not initialized for this consignment.",
+            }),
+            { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+
+        const nowMs = Date.now();
+        if (pinRecord.locked_until && new Date(pinRecord.locked_until).getTime() > nowMs) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: "Security Lockout: Too many invalid Delivery OTP attempts. Please try again after 15 minutes.",
+            }),
+            { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+
+        const expectedOtp = String(pinRecord.delivery_otp).trim();
+        if (!constantTimeEqual(expectedOtp, cleanOtp)) {
+          const nextAttempts = Number(pinRecord.failed_attempts || 0) + 1;
+          const lockedUntilIso = nextAttempts >= 5 ? new Date(nowMs + 15 * 60 * 1000).toISOString() : null;
+          const { error: attemptUpdateErr } = await supabase
+            .from("delivery_pins")
+            .update({
+              failed_attempts: nextAttempts,
+              locked_until: lockedUntilIso,
+              updated_at: new Date(nowMs).toISOString(),
+            })
+            .eq("delivery_id", delivery.id);
+
+          if (attemptUpdateErr) {
+            throw new Error(`Failed to record failed OTP attempt: ${attemptUpdateErr.message}`);
+          }
+
+          const remaining = Math.max(0, 5 - nextAttempts);
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: remaining <= 0
+                ? "Security Lockout: 5 invalid Delivery OTP attempts. Locked for 15 minutes."
+                : `Security Violation: Delivery OTP verification failed. ${remaining} attempt(s) remaining.`,
+            }),
+            { status: remaining <= 0 ? 429 : 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+
+        // Reset failed attempts on verified PIN match
+        if (Number(pinRecord.failed_attempts || 0) > 0 || pinRecord.locked_until) {
+          const { error: resetPinErr } = await supabase
+            .from("delivery_pins")
+            .update({
+              failed_attempts: 0,
+              locked_until: null,
+              updated_at: new Date(nowMs).toISOString(),
+            })
+            .eq("delivery_id", delivery.id);
+
+          if (resetPinErr) {
+            throw new Error(`Failed to reset delivery PIN lockout state: ${resetPinErr.message}`);
+          }
         }
       }
 
-      // Issue 4: Release hold via Razorpay Route API (Halt on failure; do NOT falsely mark released)
+      // Release Razorpay Route hold idempotently (check existing transfer state first to prevent duplicate release calls)
       if (order.razorpay_transfer_id) {
-        const releaseRes = await fetch(`${RAZORPAY_API_BASE}/transfers/${order.razorpay_transfer_id}`, {
-          method: "PATCH",
+        let alreadyReleasedOnGateway = false;
+        const inspectRes = await fetch(`${RAZORPAY_API_BASE}/transfers/${order.razorpay_transfer_id}`, {
+          method: "GET",
           headers: {
             Authorization: getRazorpayAuthHeader(razorpayKeyId, razorpayKeySecret),
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({
-            on_hold: 0, // Unlocks and settles funds to Farmer's linked account
-          }),
         });
+        if (inspectRes.ok) {
+          const transferData = await inspectRes.json().catch(() => null);
+          if (transferData && (transferData.on_hold === false || transferData.on_hold === 0)) {
+            alreadyReleasedOnGateway = true;
+          }
+        }
 
-        if (!releaseRes.ok) {
-          const errData = await releaseRes.json().catch(() => ({}));
-          const errMsg = errData.error?.description || releaseRes.statusText || "Gateway transfer release failed";
-          throw new Error(`Razorpay transfer release failed: ${errMsg}. Order remains held in escrow.`);
+        if (!alreadyReleasedOnGateway) {
+          const releaseRes = await fetch(`${RAZORPAY_API_BASE}/transfers/${order.razorpay_transfer_id}`, {
+            method: "PATCH",
+            headers: {
+              Authorization: getRazorpayAuthHeader(razorpayKeyId, razorpayKeySecret),
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              on_hold: 0, // Unlocks and settles funds to Farmer's linked account
+            }),
+          });
+
+          if (!releaseRes.ok) {
+            const errData = await releaseRes.json().catch(() => ({}));
+            const errMsg = errData.error?.description || releaseRes.statusText || "Gateway transfer release failed";
+            throw new Error(`Razorpay transfer release failed: ${errMsg}. Order remains held in escrow.`);
+          }
         }
       }
 
-      // Additional C: Update Order in Supabase to released & completed WITHOUT persisting plaintext OTP
-      await supabase
+      // Persist order release state with optimistic escrow_status guard and explicit error check
+      const nowIso = new Date().toISOString();
+      const { error: orderUpdateErr } = await supabase
         .from("orders")
         .update({
           escrow_status: "released",
           settlement_status: "released_to_seller",
           status: "completed",
-          updated_at: new Date().toISOString(),
+          updated_at: nowIso,
         })
-        .eq("id", order.id);
+        .eq("id", order.id)
+        .in("escrow_status", ["funded", "held"]);
+
+      if (orderUpdateErr) {
+        throw new Error(
+          `Escrow transfer was released, but updating order ${order.order_number || order.id} failed: ${orderUpdateErr.message}. Retry release_hold safely to reconcile.`
+        );
+      }
 
       return new Response(
         JSON.stringify({

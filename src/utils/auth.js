@@ -603,29 +603,43 @@ export function getResolvedUserKycStatus(user) {
   return status;
 }
 
+function clearLocalAuthSession() {
+  authoritativeSessionUser = null;
+  try {
+    localStorage.removeItem(AGROLNK_USER_KEY);
+    localStorage.removeItem(IS_AUTH_KEY);
+  } catch {}
+}
+
 /**
  * Server-Hydrated Authentication: Reconciles browser state against live Supabase JWT & profiles table
  */
 export async function syncAuthenticatedUserWithServer() {
   try {
-    if (!supabase) return getCurrentUser();
+    if (!supabase) {
+      clearLocalAuthSession();
+      return null;
+    }
 
-    // 1. Check active cryptographic Supabase session
+    // 1. Check active cryptographic Supabase session (fail closed for ALL roles when missing/expired)
     let { data: { session }, error: sessionErr } = await supabase.auth.getSession();
     if (sessionErr || !session?.user) {
-      // Attempt background token refresh before resolving offline/expired state
+      // Attempt background token refresh before rejecting expired session
       const { data: refreshData } = await supabase.auth.refreshSession().catch(() => ({ data: {} }));
       if (refreshData?.session?.user) {
         session = refreshData.session;
       } else {
-        const cached = getCurrentUser();
-        // Never allow a client-side cached admin session without a live verified Supabase session
-        if (cached && cached.role === 'admin') {
-          localStorage.removeItem(AGROLNK_USER_KEY);
-          localStorage.removeItem(IS_AUTH_KEY);
-          return null;
-        }
-        return sessionErr ? getCurrentUser() : cached;
+        clearLocalAuthSession();
+        return null;
+      }
+    }
+
+    // Verify JWT against Supabase Auth server to block forged/revoked local session tokens
+    if (session?.access_token) {
+      const { data: verifiedData, error: verifyErr } = await supabase.auth.getUser(session.access_token);
+      if (verifyErr || !verifiedData?.user?.id) {
+        clearLocalAuthSession();
+        return null;
       }
     }
 
@@ -637,7 +651,12 @@ export async function syncAuthenticatedUserWithServer() {
     );
 
     if (profErr || !profile) {
-      return getCurrentUser();
+      const cached = getCurrentUser();
+      if (cached && cached.id === session.user.id) {
+        return cached;
+      }
+      clearLocalAuthSession();
+      return null;
     }
 
     // 3. Enforce server-authoritative role verification
@@ -681,7 +700,8 @@ export async function syncAuthenticatedUserWithServer() {
     return authoritativeUser;
   } catch (err) {
     console.warn('Authoritative profile sync notice:', err);
-    return getCurrentUser();
+    clearLocalAuthSession();
+    return null;
   }
 }
 

@@ -257,7 +257,7 @@ export default function PostDemandModal({ isOpen, onClose, currentUser, onSucces
 
                 <div className="space-y-1">
                   <label className="font-bold text-[#92400E] block">
-                    Bid Step Decrement (-₹ / {formData.unit})
+                    Bid Step Decrement (-₹ / {formData.priceUnit || formData.unit})
                   </label>
                   <div className="flex items-center gap-1.5">
                     {[10, 25, 50, 100].map((step) => (

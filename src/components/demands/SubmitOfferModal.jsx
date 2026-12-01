@@ -3,10 +3,12 @@ import { X, Send, ShieldCheck, AlertCircle, Check, TrendingDown } from 'lucide-r
 import Button from '../ui/Button';
 import Badge from '../ui/Badge';
 import { submitDemandOffer, placeDemandBid } from '../../utils/demands';
+import { computePricingBreakdown } from '../../utils/pricingUnits';
 import { showGlobalToast } from '../../context/ToastContext';
 
 export default function SubmitOfferModal({ isOpen, onClose, demand, currentUser, onSuccess, onSubmitted }) {
   const isReverse = demand?.procurement_mode === 'reverse_auction';
+  const priceUnit = demand?.price_unit || demand?.unit || 'kg';
   const currentLowest = Number(demand?.current_lowest_bid || demand?.target_price || 0);
   const step = Number(demand?.bid_step) || 25;
   const nextValidBid = Math.max(1, currentLowest - step);
@@ -51,7 +53,7 @@ export default function SubmitOfferModal({ isOpen, onClose, demand, currentUser,
     }
 
     if (isReverse && prc > currentLowest - step) {
-      setError(`Your quote must be at least ₹${step} lower than current offer (max ₹${currentLowest - step}/${demand.unit}).`);
+      setError(`Your quote must be at least ₹${step} lower than current offer (max ₹${currentLowest - step}/${priceUnit}).`);
       return;
     }
 
@@ -65,7 +67,7 @@ export default function SubmitOfferModal({ isOpen, onClose, demand, currentUser,
           prc
         );
         showGlobalToast({
-          message: `Reverse bid placed successfully at ₹${prc}/${demand.unit}!`,
+          message: `Reverse bid placed successfully at ₹${prc}/${priceUnit}!`,
           type: 'success',
         });
       } else {
@@ -77,6 +79,7 @@ export default function SubmitOfferModal({ isOpen, onClose, demand, currentUser,
           offerPrice: prc,
           quantityOffered: qty,
           unit: demand.unit || 'kg',
+          priceUnit,
           message,
         });
 
@@ -96,7 +99,12 @@ export default function SubmitOfferModal({ isOpen, onClose, demand, currentUser,
     }
   };
 
-  const totalValue = Number(quantityOffered || 0) * Number(offerPrice || 0);
+  const totalValue = computePricingBreakdown({
+    quantity: Number(quantityOffered || 0),
+    unit: demand.unit || 'kg',
+    price: Number(offerPrice || 0),
+    priceUnit,
+  }).totalEscrowValue;
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-2xs p-4 sm:p-6 flex min-h-full items-start justify-center">
@@ -173,7 +181,7 @@ export default function SubmitOfferModal({ isOpen, onClose, demand, currentUser,
               className="w-full py-2.5 px-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-amber-100 transition-all cursor-pointer shadow-2xs"
             >
               <TrendingDown className="w-3.5 h-3.5 text-amber-600" />
-              <span>Quick Bid Next Step: ₹{nextValidBid}/{demand.unit} (-₹{step})</span>
+              <span>Quick Bid Next Step: ₹{nextValidBid}/{priceUnit} (-₹{step})</span>
             </button>
           ) : (
             demand.target_price > 0 && !isMatchingTargetPrice && (
@@ -183,7 +191,7 @@ export default function SubmitOfferModal({ isOpen, onClose, demand, currentUser,
                 className="w-full py-2 px-3 rounded-xl bg-[#EBF5F0] border border-[#10B981]/30 text-[#0B3326] font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-[#10B981] hover:text-white transition-all cursor-pointer shadow-2xs"
               >
                 <Check className="w-3.5 h-3.5" />
-                <span>Accept Buyer's Target Price of ₹{demand.target_price}/{demand.unit}</span>
+                <span>Accept Buyer's Target Price of ₹{demand.target_price}/{priceUnit}</span>
               </button>
             )
           )}
@@ -275,12 +283,12 @@ export default function SubmitOfferModal({ isOpen, onClose, demand, currentUser,
               ) : isReverse ? (
                 <>
                   <TrendingDown className="w-4 h-4" />
-                  <span>Place Bid of ₹{Number(offerPrice || nextValidBid).toLocaleString()}/{demand.unit}</span>
+                  <span>Place Bid of ₹{Number(offerPrice || nextValidBid).toLocaleString()}/{priceUnit}</span>
                 </>
               ) : (
                 <>
                   <Send className="w-4 h-4" />
-                  <span>Send Offer (₹{Number(offerPrice || demand.target_price).toLocaleString()}/{demand.unit})</span>
+                  <span>Send Offer (₹{Number(offerPrice || demand.target_price).toLocaleString()}/{priceUnit})</span>
                 </>
               )}
             </button>

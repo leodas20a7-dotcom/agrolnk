@@ -133,10 +133,45 @@ export async function getFinancingRequests() {
         return [];
       }
 
+      const applicantIds = Array.from(
+        new Set(
+          finRes.data
+            .map((row) => row.applicant_id)
+            .filter((id) => typeof id === 'string' && id.trim() !== '')
+        )
+      );
+
+      const kycStatusMap = new Map();
+      if (applicantIds.length > 0) {
+        try {
+          const { data: kycRows, error: kycErr } = await supabase.rpc('get_applicant_kyc_statuses', {
+            p_applicant_ids: applicantIds,
+          });
+          if (!kycErr && Array.isArray(kycRows)) {
+            kycRows.forEach((entry) => {
+              if (entry?.id) {
+                kycStatusMap.set(entry.id, entry.kyc_status || 'pending');
+              }
+            });
+          }
+        } catch {}
+      }
+
+      const activeUser = getCurrentUser();
+
       return finRes.data.map((row) => {
         const mapped = mapFinancingFromDb(row);
-        if (!mapped.applicantKycStatus) {
-          mapped.applicantKycStatus = 'verified';
+        const authoritativeKyc = mapped.applicantId ? kycStatusMap.get(mapped.applicantId) : null;
+        if (authoritativeKyc) {
+          mapped.applicantKycStatus = authoritativeKyc;
+        } else if (
+          activeUser?.id &&
+          mapped.applicantId === activeUser.id &&
+          (activeUser.kycStatus || activeUser.verificationStatus)
+        ) {
+          mapped.applicantKycStatus = activeUser.kycStatus || activeUser.verificationStatus;
+        } else if (!mapped.applicantKycStatus) {
+          mapped.applicantKycStatus = 'pending';
         }
         return mapped;
       });
@@ -287,7 +322,7 @@ export async function createFinancingRequest(requestData) {
     applicantId: requestData.applicantId || 'buyer',
     applicantName: requestData.applicantName || 'Applicant Partner',
     applicantRole: requestData.applicantRole || 'buyer',
-    applicantKycStatus: requestData.applicantKycStatus || 'verified',
+    applicantKycStatus: requestData.applicantKycStatus || 'pending',
     orderId: requestData.orderId || null,
     orderNumber: requestData.orderNumber || null,
     receiptId: requestData.receiptId || null,
@@ -726,7 +761,7 @@ export async function acceptFinancierOffer(requestOrId, acceptanceNotes = '') {
     window.dispatchEvent(new CustomEvent('agrolnk_financing_updated'));
     window.dispatchEvent(new Event('storage'));
   }
-  return { id: targetKey, status: 'approved' };
+  return { id: targetKey, status: 'borrower_accepted' };
 }
 
 /**
@@ -794,18 +829,12 @@ export async function repayFinancingLoan(requestId, repaymentDetails = {}) {
 
     const all = await getFinancingRequests();
     const existing = all.find((r) => r.id === requestId || r.requestNumber === requestId || r.orderNumber === requestId);
-    const maturity = calculateLoanMaturity(existing);
-
-    const txnId = repaymentDetails.txnId || `TXN${Date.now()}${Math.floor(100 + Math.random() * 900)}`;
-    const totalAmount = Number(repaymentDetails.amount || maturity.totalDue || 0);
-    const principal = Number(repaymentDetails.principal || maturity.principal || totalAmount);
-    const interest = Number(repaymentDetails.interest || maturity.interest || Math.max(0, totalAmount - principal));
-
-    const targetFinancierId = existing?.financierId || repaymentDetails.financierId || 'default';
-    const targetFinancierName = existing?.financierName || repaymentDetails.financierName || 'Financial Institution';
-    const notes = repaymentDetails.notes || `Full settlement of ₹${totalAmount.toLocaleString('en-IN')} (Principal: ₹${principal.toLocaleString('en-IN')}, Interest: ₹${interest.toLocaleString('en-IN')}) with ${targetFinancierName}.`;
 
     if (repaymentDetails.serverUpdated) {
+      const targetFinancierId = existing?.financierId || repaymentDetails.financierId || null;
+      if (targetFinancierId) {
+        await loadFinancierLiquidityPool(targetFinancierId).catch(() => {});
+      }
       const refreshedAll = await getFinancingRequests();
       const matchedServer =
         refreshedAll.find((r) => r.id === requestId || r.requestNumber === requestId || r.orderNumber === requestId) ||
@@ -818,50 +847,7 @@ export async function repayFinancingLoan(requestId, repaymentDetails = {}) {
       return matchedServer;
     }
 
-    const targetKey = existing?.id || String(requestId || '');
-    const { error: rpcErr } = await supabase.rpc('repay_loan_atomic', {
-      p_request_id: String(targetKey),
-      p_amount: totalAmount,
-      p_principal: principal,
-      p_interest: interest,
-      p_txn_id: txnId,
-      p_method: repaymentDetails.method || 'razorpay',
-      p_notes: notes,
-    });
-
-    if (rpcErr) {
-      if (rpcErr.code === 'PGRST202' || String(rpcErr.message || '').includes('repay_loan_atomic')) {
-        const repaymentData = {
-          status: 'repaid',
-          repaidAt: new Date().toISOString(),
-          repaymentMethod: repaymentDetails.method || 'razorpay',
-          repaymentTransactionId: txnId,
-          repaymentAmount: totalAmount,
-          repaymentPrincipal: principal,
-          repaymentInterest: interest,
-          financierId: targetFinancierId,
-          financierName: targetFinancierName,
-          financierEmail: existing?.financierEmail || null,
-          repaymentNotes: notes,
-          updatedAt: new Date().toISOString(),
-        };
-        const updated = await underwriteFinancingRequest(requestId, repaymentData);
-        return updated;
-      }
-      throw new Error(rpcErr.message || 'Server rejected loan repayment settlement.');
-    }
-
-    if (targetFinancierId) {
-      await loadFinancierLiquidityPool(targetFinancierId).catch(() => {});
-    }
-
-    const refreshedAll = await getFinancingRequests();
-    const matched = refreshedAll.find((r) => r.id === targetKey || r.requestNumber === requestId) || existing;
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('agrolnk_financing_updated', { detail: matched }));
-      window.dispatchEvent(new Event('storage'));
-    }
-    return matched;
+    throw new Error('Security Policy Violation: Loan repayment must be verified and settled by the server payment gateway.');
   } catch (err) {
     console.error('Error repaying financing loan:', err);
     throw err;

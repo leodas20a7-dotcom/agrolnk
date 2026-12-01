@@ -886,21 +886,32 @@ export async function depositFreightEscrow({
       }
     }
 
-    const updatePayload = {
-      freight_escrow_status: isBankTransfer ? 'pending_bank_check' : 'escrow_locked',
-      freight_payer_id: payerUser?.id || null,
-      freight_payer_role: payerUser?.role || 'buyer',
-      freight_base_amount: freightBreakdown?.baseFare || 0,
-      consignor_freight_fee: freightBreakdown?.consignorFee || 0,
-      total_freight_payable: freightBreakdown?.totalFreightDeposit || 0,
-      transporter_commission_fee: freightBreakdown?.transporterFee || 0,
-      transporter_net_payout: freightBreakdown?.netTransporterPayout || 0,
-      freight_payment_mode: paymentMode,
-      freight_bank_utr: bankUtr || null,
-      freight_deposited_at: nowIso,
-      status: isBankTransfer ? 'price_offered' : 'assigned',
-      updated_at: nowIso,
-    };
+    const updatePayload = isBankTransfer
+      ? {
+          freight_escrow_status: 'pending_bank_check',
+          freight_payer_id: payerUser?.id || null,
+          freight_payer_role: payerUser?.role || 'buyer',
+          freight_payment_mode: paymentMode,
+          freight_bank_utr: bankUtr || null,
+          freight_deposited_at: nowIso,
+          status: 'price_offered',
+          updated_at: nowIso,
+        }
+      : {
+          freight_escrow_status: 'escrow_locked',
+          freight_payer_id: payerUser?.id || null,
+          freight_payer_role: payerUser?.role || 'buyer',
+          freight_base_amount: freightBreakdown?.baseFare || 0,
+          consignor_freight_fee: freightBreakdown?.consignorFee || 0,
+          total_freight_payable: freightBreakdown?.totalFreightDeposit || 0,
+          transporter_commission_fee: freightBreakdown?.transporterFee || 0,
+          transporter_net_payout: freightBreakdown?.netTransporterPayout || 0,
+          freight_payment_mode: paymentMode,
+          freight_bank_utr: bankUtr || null,
+          freight_deposited_at: nowIso,
+          status: 'assigned',
+          updated_at: nowIso,
+        };
 
     const { data, error } = await supabase
       .from('deliveries')

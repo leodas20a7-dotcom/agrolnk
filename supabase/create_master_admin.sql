@@ -13,19 +13,22 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 DO $$
 DECLARE
     v_admin_id UUID;
+    v_initial_password TEXT := NULLIF(TRIM(current_setting('agrolnk.initial_password', true)), '');
     v_encrypted_pw TEXT;
     v_existing_auth_id UUID;
 BEGIN
-    -- Encrypt the initial strong admin password using bcrypt (Blowfish)
-    -- Default secure password: AgrowLink@Admin2026!Secure (Change to your secret password if needed)
-    v_encrypted_pw := crypt('AgrowLink@Admin2026!Secure', gen_salt('bf'));
-
     -- 1. Check if admin user already exists in auth.users
     SELECT id INTO v_existing_auth_id 
     FROM auth.users 
     WHERE LOWER(email) = 'admin@agrolnk.com';
 
     IF v_existing_auth_id IS NULL THEN
+        -- Fail safely when creating a brand-new admin without an explicit session-scoped password
+        IF v_initial_password IS NULL OR LENGTH(v_initial_password) < 12 THEN
+            RAISE EXCEPTION 'Initial admin password not supplied. Set session parameter agrolnk.initial_password (>= 12 chars) or create admin@agrolnk.com in Supabase Auth Dashboard before running this script.';
+        END IF;
+
+        v_encrypted_pw := crypt(v_initial_password, gen_salt('bf'));
         v_admin_id := gen_random_uuid();
 
         INSERT INTO auth.users (

@@ -89,14 +89,16 @@ export default function FarmerDemands({ currentUser, onNavigate }) {
     const step = Number(demand.bid_step) || 25;
     const nextValidBid = currentLow - step;
 
-    if (!window.confirm(`Submit competitive reverse offer of ₹${nextValidBid}/${demand.unit} for ${demand.commodity}?`)) {
+    const priceUnit = demand.price_unit || demand.unit || 'Quintal';
+
+    if (!window.confirm(`Submit competitive reverse offer of ₹${nextValidBid}/${priceUnit} for ${demand.commodity}?`)) {
       return;
     }
 
     try {
       showGlobalLoader('Submitting Bid...', 'Broadcasting reverse price offer to buyer...');
       await placeDemandBid(demand.id, user.id, user.name, nextValidBid);
-      toast.success(`You are now leading with quote ₹${nextValidBid}/${demand.unit}!`);
+      toast.success(`You are now leading with quote ₹${nextValidBid}/${priceUnit}!`);
       await fetchDemands();
     } catch (err) {
       toast.error(err.message || 'Bid submission failed');
@@ -329,7 +331,7 @@ export default function FarmerDemands({ currentUser, onNavigate }) {
                       >
                         ₹{currentLow?.toLocaleString()}
                       </span>
-                      <span className="text-xs font-semibold text-slate-500">/{demand.unit}</span>
+                      <span className="text-xs font-semibold text-slate-500">/{demand.price_unit || demand.unit}</span>
                     </div>
                   </div>
 
@@ -481,7 +483,7 @@ export default function FarmerDemands({ currentUser, onNavigate }) {
                             }`}
                           >
                             ₹{currentLow?.toLocaleString()}
-                            <span className="text-xs font-semibold text-slate-500">/{demand.unit}</span>
+                            <span className="text-xs font-semibold text-slate-500">/{demand.price_unit || demand.unit}</span>
                           </p>
                         </div>
                       </div>

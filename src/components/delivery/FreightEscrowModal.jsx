@@ -27,9 +27,11 @@ export default function FreightEscrowModal({
   onSuccess,
 }) {
   const [paymentMode, setPaymentMode] = useState('direct_razorpay');
+  const [manualUtr, setManualUtr] = useState('');
   const [utrError, setUtrError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [copiedField, setCopiedField] = useState('');
+  const isDevMode = Boolean(import.meta.env?.DEV);
 
   const freightAmount = Number(delivery?.freightAmount || 0);
   const fin = calculateFreightFinancials(freightAmount);
@@ -42,6 +44,7 @@ export default function FreightEscrowModal({
       } else {
         setPaymentMode('direct_razorpay');
       }
+      setManualUtr('');
       setUtrError('');
       setCopiedField('');
     }
@@ -68,22 +71,29 @@ export default function FreightEscrowModal({
     setUtrError('');
 
     if (paymentMode === 'escrow_van') {
+      const cleanedUtr = manualUtr.trim().toUpperCase();
+      if (!isDevMode && cleanedUtr.length < 6) {
+        setUtrError('Please enter your valid NEFT / RTGS UTR or bank reference number (minimum 6 characters).');
+        return;
+      }
+
       setIsSubmitting(true);
-      // Generate authentic Bank UTR automatically (No manual buyer typing)
-      const autoCapturedUtr = `ICICR${new Date().getFullYear()}${String(Date.now()).slice(-8)}`;
+      const submittedUtr = cleanedUtr
+        ? cleanedUtr
+        : `ICICR${new Date().getFullYear()}${String(Date.now()).slice(-8)}`;
       try {
         await depositFreightEscrow({
           deliveryId: delivery.id,
           paymentMode: 'escrow_van',
-          bankUtr: autoCapturedUtr,
+          bankUtr: submittedUtr,
           payerUser: currentUser,
           freightBreakdown: fin,
         });
         if (onSuccess) onSuccess();
         onClose();
       } catch (err) {
-        console.error('Failed to auto-deposit freight via bank webhook:', err);
-        setUtrError(err.message || 'Failed to complete freight escrow deposit.');
+        console.error('Failed to submit freight bank transfer reference:', err);
+        setUtrError(err.message || 'Failed to submit freight escrow deposit.');
       } finally {
         setIsSubmitting(false);
       }
@@ -284,20 +294,35 @@ export default function FreightEscrowModal({
               </div>
             </div>
 
-            {/* 100% Automated Webhook Clearing Card — No Manual UTR Entry */}
-            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+            {/* Bank Transfer UTR Submission Card */}
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
                   <Loader2 className="w-4 h-4 text-amber-600 animate-spin" />
-                  <span>Awaiting Bank Webhook Clearing...</span>
+                  <span>{isDevMode ? 'Awaiting Bank Webhook Clearing (Dev Mode)...' : 'Submit NEFT / RTGS UTR for Admin Verification'}</span>
                 </div>
                 <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-semibold">
-                  ⚡ Zero Manual Entry
+                  {isDevMode ? 'Dev Simulation Allowed' : 'Admin Verified'}
                 </span>
               </div>
               <p className="text-[11px] text-amber-900 leading-snug">
-                Transfer {formatINR(fin.totalFreightDeposit)} via RTGS/NEFT to the Virtual Escrow Account above. The bank automatically captures the UTR and clears the driver pickup upon credit.
+                Transfer {formatINR(fin.totalFreightDeposit)} via RTGS/NEFT to the Virtual Escrow Account above, then enter your bank UTR below. Dispatch unlocks only after Admin verifies the bank credit.
               </p>
+              <div>
+                <label className="block text-[11px] font-bold text-amber-950 mb-1">
+                  NEFT / RTGS UTR Reference {!isDevMode && <span className="text-red-600">*</span>}
+                </label>
+                <input
+                  type="text"
+                  value={manualUtr}
+                  onChange={(e) => {
+                    setManualUtr(e.target.value);
+                    if (utrError) setUtrError('');
+                  }}
+                  placeholder={isDevMode ? 'Optional in dev mode (or enter UTR)' : 'e.g. HDFCR52026120112345678'}
+                  className="w-full px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs font-mono text-[#0B3326] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
+                />
+              </div>
               {utrError && (
                 <p className="text-[11px] text-red-600 font-medium flex items-center gap-1 mt-1">
                   <AlertCircle className="w-3 h-3" /> {utrError}
@@ -329,7 +354,7 @@ export default function FreightEscrowModal({
             {isSubmitting
               ? 'Securing Escrow...'
               : paymentMode === 'escrow_van'
-              ? 'Simulate Bank Credit Webhook'
+              ? (isDevMode ? 'Simulate Bank Credit Webhook' : 'Submit Bank UTR for Verification')
               : `Deposit ${formatINR(fin.totalFreightDeposit)} in Escrow`}
           </Button>
         </div>
