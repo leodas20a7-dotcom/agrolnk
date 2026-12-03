@@ -1135,19 +1135,22 @@ export async function getWarehouses() {
     const activeWarehouses = [];
 
     try {
-      const { data: dbProfiles, error } = await supabase
-        .from('profiles')
-        .select('id, email, name, company_name, phone, state, district, address, kyc_status, meta')
-        .eq('role', 'warehouse');
+      const [
+        { data: dbProfiles, error: profError },
+        { data: dbDirectory, error: dirError },
+      ] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('id, email, name, company_name, phone, state, district, address, kyc_status, meta')
+          .eq('role', 'warehouse'),
+        supabase
+          .from('warehouses')
+          .select('*')
+          .order('district', { ascending: true })
+          .order('name', { ascending: true }),
+      ]);
 
-      if (!error && Array.isArray(dbProfiles)) {
-        if (dbProfiles.length === 0) {
-          try {
-            localStorage.removeItem(WAREHOUSE_PROFILES_KEY);
-          } catch {}
-          return [];
-        }
-
+      if (!profError && Array.isArray(dbProfiles)) {
         dbProfiles.forEach((p) => {
           const meta = p.meta || {};
           const isVerified = p.kyc_status === 'verified' || meta.verificationStatus === 'verified';
@@ -1155,9 +1158,14 @@ export async function getWarehouses() {
           if (isVerified) {
             const approvedCapacity = Number(meta.totalCapacityTonnes || p.totalCapacityTonnes || 2000);
             const baseRate = Number(meta.monthlyRatePerTonne || p.monthlyRatePerTonne || 350);
+            const resolvedName = p.company_name || meta.companyName || p.name || 'Agri Storage Hub';
+            const resolvedDistrict = p.district || 'Salem';
 
             const existingIdx = activeWarehouses.findIndex(
-              (w) => w.id === p.id || (p.email && w.operatorContact?.includes(p.phone)) || w.name?.toLowerCase() === (p.company_name || meta.companyName || p.name || '').toLowerCase()
+              (w) =>
+                w.id === p.id ||
+                (w.name?.toLowerCase() === resolvedName.toLowerCase() &&
+                  w.district?.toLowerCase() === resolvedDistrict.toLowerCase())
             );
 
             const chambersToUse = (Array.isArray(meta.storageTypes) && meta.storageTypes.length > 0)
@@ -1172,14 +1180,14 @@ export async function getWarehouses() {
               id: p.id || `wh_${Date.now()}`,
               userId: p.id,
               email: p.email || '',
-              name: p.company_name || meta.companyName || p.name || 'Agri Storage Hub',
-              companyName: p.company_name || meta.companyName || p.name || 'Agri Storage Hub',
-              warehouseName: p.company_name || meta.companyName || p.name || 'Agri Storage Hub',
+              name: resolvedName,
+              companyName: resolvedName,
+              warehouseName: resolvedName,
               code: `WH-${(p.district || 'TN').slice(0, 3).toUpperCase()}-${(p.id || '101').slice(0, 4).toUpperCase()}`,
               wdraCode: meta.wdraCode || 'WDRA/2025/VERIFIED',
               wdraRegNo: meta.wdraCode || 'WDRA/2025/VERIFIED',
               location: p.district && p.state ? `${p.district}, ${p.state}` : (p.district || p.state || 'Tamil Nadu'),
-              district: p.district || 'Salem',
+              district: resolvedDistrict,
               state: p.state || 'Tamil Nadu',
               address: p.address ? `${p.address}${p.district ? `, ${p.district}` : ''}` : (p.district || 'Tamil Nadu'),
               type: 'WDRA Accredited Agri Storage',
@@ -1204,6 +1212,7 @@ export async function getWarehouses() {
               commodities: ['Tomato', 'Potato', 'Onion', 'Turmeric', 'Grains', 'Pulses'],
               chambers: formattedChambers,
               isUserSubmitted: true,
+              isDirectoryOnly: false,
               verificationStatus: 'verified',
               hasPendingReview: Boolean(meta.hasPendingReview),
             };
@@ -1215,18 +1224,94 @@ export async function getWarehouses() {
             }
           }
         });
-
-        // Sync verified warehouses into cache in normalized shape so getWarehousesSync / getWarehouseById always resolve chamberRates
-        try {
-          const rawExisting = localStorage.getItem(WAREHOUSE_PROFILES_KEY);
-          const existingCache = rawExisting ? JSON.parse(rawExisting) : {};
-          activeWarehouses.forEach((wh) => {
-            if (wh.id) existingCache[wh.id] = { ...(existingCache[wh.id] || {}), ...wh };
-            if (wh.email) existingCache[wh.email] = { ...(existingCache[wh.email] || {}), ...wh };
-          });
-          localStorage.setItem(WAREHOUSE_PROFILES_KEY, JSON.stringify(existingCache));
-        } catch {}
       }
+
+      if (!dirError && Array.isArray(dbDirectory)) {
+        dbDirectory.forEach((row) => {
+          const cap = Number(row.capacity_total || 0);
+          const avail = Number(row.capacity_available ?? cap);
+          const baseRate = Number(row.storage_fee_per_mt_monthly || 350);
+          const isCold = Boolean(row.is_cold_storage);
+          const dist = row.district || 'Tamil Nadu';
+          const state = row.state || 'Tamil Nadu';
+
+          const alreadyExists = activeWarehouses.some(
+            (w) =>
+              w.id === row.id ||
+              (w.name?.toLowerCase() === (row.name || '').toLowerCase() &&
+                w.district?.toLowerCase() === dist.toLowerCase())
+          );
+
+          if (!alreadyExists) {
+            activeWarehouses.push({
+              id: row.id,
+              userId: null,
+              email: '',
+              name: row.name,
+              companyName: row.name,
+              warehouseName: row.name,
+              operatorName: row.operator_name || 'State / Regulated Storage',
+              code: `WH-${dist.slice(0, 3).toUpperCase()}-${String(row.id).replace(/^wh_tn_/i, '').toUpperCase()}`,
+              wdraCode: row.wdra_reg_no || 'STATE-DIRECTORY',
+              wdraRegNo: row.wdra_reg_no || 'STATE-DIRECTORY',
+              location: `${dist}, ${state}`,
+              district: dist,
+              state,
+              address: row.address || `${dist}, ${state}`,
+              type: isCold ? 'Cold Storage Facility' : (row.operator_name || 'Dry Agri Godown'),
+              facilityType: isCold ? 'Cold Storage Facility' : (row.operator_name || 'Dry Agri Godown'),
+              isColdStorage: isCold,
+              capacity: `${cap.toLocaleString('en-IN')} ${row.unit || 'MT'}`,
+              totalCapacityTonnes: cap,
+              availableCapacityTonnes: avail,
+              occupiedTonnes: Math.max(0, cap - avail),
+              occupancyPct: cap > 0 ? Math.round(((cap - avail) / cap) * 100) : 0,
+              occupancyPercent: cap > 0 ? Math.round(((cap - avail) / cap) * 100) : 0,
+              temperatureRange: row.temperature_range || (isCold ? '2°C to 8°C' : 'Ambient (Dry)'),
+              humidityRange: isCold ? '85% to 95% RH' : 'Ambient',
+              monthlyRatePerKg: Number((baseRate / 1000).toFixed(2)),
+              monthlyRatePerTonne: baseRate,
+              chamberRates: {},
+              minBillingDays: 0,
+              handlingFeePerTonne: 0,
+              enableBulkDiscount: false,
+              bulkDiscountThreshold: 50,
+              bulkDiscountRate: 10,
+              operatorContact: '',
+              websiteUrl: '',
+              remarks: row.remarks || '',
+              commodities: isCold
+                ? ['Tomato', 'Potato', 'Onion', 'Fruits', 'Vegetables']
+                : ['Paddy', 'Rice', 'Grains', 'Pulses', 'Turmeric'],
+              chambers: Array.isArray(row.chambers) && row.chambers.length > 0
+                ? row.chambers
+                : [isCold ? 'Cold Chamber 1' : 'Dry Godown 1'],
+              isUserSubmitted: false,
+              isDirectoryOnly: true,
+              verificationStatus: 'verified',
+              hasPendingReview: false,
+            });
+          }
+        });
+      }
+
+      if (activeWarehouses.length === 0) {
+        try {
+          localStorage.removeItem(WAREHOUSE_PROFILES_KEY);
+        } catch {}
+        return [];
+      }
+
+      // Sync warehouses into cache in normalized shape so getWarehousesSync / getWarehouseById resolve
+      try {
+        const rawExisting = localStorage.getItem(WAREHOUSE_PROFILES_KEY);
+        const existingCache = rawExisting ? JSON.parse(rawExisting) : {};
+        activeWarehouses.forEach((wh) => {
+          if (wh.id) existingCache[wh.id] = { ...(existingCache[wh.id] || {}), ...wh };
+          if (wh.email) existingCache[wh.email] = { ...(existingCache[wh.email] || {}), ...wh };
+        });
+        localStorage.setItem(WAREHOUSE_PROFILES_KEY, JSON.stringify(existingCache));
+      } catch {}
     } catch (err) {
       console.warn('Supabase getWarehouses direct query notice:', err);
     }
