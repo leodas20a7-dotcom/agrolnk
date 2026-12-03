@@ -4,6 +4,7 @@ import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import Pagination from '../../components/ui/Pagination';
+import ViewModeToggle from '../../components/ui/ViewModeToggle';
 import ReceiptDownloadButton from '../../components/ui/ReceiptDownloadButton';
 import { buildLoanDisbursementReceipt, buildLoanRepaymentReceipt } from '../../utils/paymentReceipt';
 import {
@@ -36,6 +37,19 @@ export default function FinancierPortfolio({ currentUser, onNavigate }) {
   const [allLoans, setAllLoans] = useState([]);
   const [disbursements, setDisbursements] = useState([]);
   const [activeTab, setActiveTab] = useState('active'); // 'active' | 'repaid' | 'all'
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      return localStorage.getItem('agrolnk_financier_portfolio_viewmode') || 'rows';
+    } catch {
+      return 'rows';
+    }
+  });
+  const handleSetViewMode = (mode) => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem('agrolnk_financier_portfolio_viewmode', mode);
+    } catch {}
+  };
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 6;
 
@@ -233,9 +247,13 @@ export default function FinancierPortfolio({ currentUser, onNavigate }) {
                 All ({institutionLoans.length})
               </button>
             </div>
+            <ViewModeToggle
+              viewMode={viewMode}
+              onViewModeChange={handleSetViewMode}
+            />
           </div>
 
-          <div className="space-y-3.5">
+          <div className={viewMode === 'grid' ? 'grid grid-cols-1 md:grid-cols-2 gap-4' : 'space-y-3.5'}>
             {paginatedLoans.length === 0 ? (
               <Card className="p-8 bg-white border border-[#E5EDE8] text-center text-xs text-[#566861]">
                 No loan records found in this tab.

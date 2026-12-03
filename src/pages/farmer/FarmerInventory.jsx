@@ -614,7 +614,7 @@ export default function FarmerInventory({ currentUser, onNavigate }) {
         {/* Content Section: Certified Warehouses */}
         {activeTab === 'warehouses' && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-[#0B3326] font-heading">
                   Certified Storage Facilities ({safeWarehousesList.length})
@@ -623,22 +623,90 @@ export default function FarmerInventory({ currentUser, onNavigate }) {
                   WDRA accredited cold chain hubs, hermetic grain silos, and atmospheric vaults
                 </p>
               </div>
+              <ViewModeToggle
+                viewMode={viewMode}
+                onViewModeChange={handleSetViewMode}
+              />
             </div>
 
             {safeWarehousesList.length > 0 ? (
               <div className="space-y-6">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                  {paginatedWarehouses.map((wh) => (
-                    <WarehouseCard
-                      key={wh.id}
-                      warehouse={wh}
-                      onDeposit={(selected) => {
-                        setSelectedWarehouseForDeposit(selected);
-                        setShowDepositModal(true);
-                      }}
-                    />
-                  ))}
-                </div>
+                {viewMode === 'grid' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                    {paginatedWarehouses.map((wh) => (
+                      <WarehouseCard
+                        key={wh.id}
+                        warehouse={wh}
+                        onDeposit={(selected) => {
+                          setSelectedWarehouseForDeposit(selected);
+                          setShowDepositModal(true);
+                        }}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="bg-white rounded-3xl border border-[#E5EDE8] shadow-xs overflow-hidden divide-y divide-[#E5EDE8]">
+                    {paginatedWarehouses.map((wh) => (
+                      <div
+                        key={wh.id}
+                        className="p-4 sm:p-5 hover:bg-[#F8FAF8] transition-colors grid grid-cols-1 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_140px_140px_150px] items-center gap-3 lg:gap-4"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] font-mono font-bold text-[#10B981]">
+                              {wh.wdraRegNo || wh.wdraCode || wh.code}
+                            </span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EBF5F0] text-[#0B3326]">
+                              {wh.isColdStorage ? 'Cold Storage' : 'Dry Godown'}
+                            </span>
+                          </div>
+                          <h3 className="text-sm sm:text-base font-bold text-[#0B3326] truncate">
+                            {wh.name}
+                          </h3>
+                          <p className="text-xs text-[#566861] truncate">
+                            {wh.location || `${wh.district}, ${wh.state}`}
+                          </p>
+                        </div>
+
+                        <div className="min-w-0">
+                          <p className="text-[10px] uppercase font-bold tracking-wider text-[#566861]">Facility Type</p>
+                          <p className="text-xs font-semibold text-[#0B3326] truncate mt-0.5">
+                            {wh.facilityType || wh.type}
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-[10px] uppercase font-bold tracking-wider text-[#566861]">Capacity</p>
+                          <p className="text-sm font-extrabold text-[#0B3326] mt-0.5">
+                            {wh.capacity || `${Number(wh.totalCapacityTonnes || 0).toLocaleString('en-IN')} MT`}
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-[10px] uppercase font-bold tracking-wider text-[#566861]">Rental Rate</p>
+                          <p className="text-sm font-extrabold text-[#0B3326] mt-0.5">
+                            ₹{wh.monthlyRatePerTonne || 350}
+                            <span className="text-xs font-normal text-[#566861]">/T/mo</span>
+                          </p>
+                        </div>
+
+                        <div className="flex lg:justify-end">
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => {
+                              setSelectedWarehouseForDeposit(wh);
+                              setShowDepositModal(true);
+                            }}
+                            className="w-full lg:w-auto text-xs font-bold py-2 px-4 cursor-pointer"
+                          >
+                            Deposit Crop
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 <Pagination
                   currentPage={warehousesPage}

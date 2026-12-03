@@ -5,6 +5,7 @@ import Button from '../../components/ui/Button';
 import FleetVehicleCard from '../../components/transporter/FleetVehicleCard';
 import AddEditVehicleModal from '../../components/transporter/AddEditVehicleModal';
 import Pagination from '../../components/ui/Pagination';
+import ViewModeToggle from '../../components/ui/ViewModeToggle';
 import TransporterKycBanner from '../../components/transporter/TransporterKycBanner';
 import { useTransporterDesk } from '../../hooks/useTransporterDesk';
 import {
@@ -41,6 +42,19 @@ export default function TransporterFleet({ currentUser, onNavigate }) {
 
   const [isVehicleModalOpen, setIsVehicleModalOpen] = useState(false);
   const [editingVehicle, setEditingVehicle] = useState(null);
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      return localStorage.getItem('agrolnk_transporter_fleet_viewmode') || 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
+  const handleSetViewMode = (mode) => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem('agrolnk_transporter_fleet_viewmode', mode);
+    } catch {}
+  };
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 6;
   const totalPages = Math.ceil(fleetVehicles.length / pageSize) || 1;
@@ -99,15 +113,21 @@ export default function TransporterFleet({ currentUser, onNavigate }) {
             </p>
           </div>
 
-          <Button
-            variant="primary"
-            size="md"
-            onClick={handleAddNewVehicle}
-            className="cursor-pointer shadow-xs self-start sm:self-auto font-bold"
-          >
-            <PlusCircle className="w-4 h-4 mr-1.5" />
-            Add Truck
-          </Button>
+          <div className="flex items-center gap-2.5 self-start sm:self-auto">
+            <ViewModeToggle
+              viewMode={viewMode}
+              onViewModeChange={handleSetViewMode}
+            />
+            <Button
+              variant="primary"
+              size="md"
+              onClick={handleAddNewVehicle}
+              className="cursor-pointer shadow-xs font-bold"
+            >
+              <PlusCircle className="w-4 h-4 mr-1.5" />
+              Add Truck
+            </Button>
+          </div>
         </div>
 
         {/* Shared KYC Banner */}
@@ -158,20 +178,90 @@ export default function TransporterFleet({ currentUser, onNavigate }) {
           </Card>
         </div>
 
-        {/* Fleet Cards */}
+        {/* Fleet Cards / Rows */}
         {fleetVehicles.length > 0 ? (
           <div className="space-y-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {paginatedFleet.map((veh) => (
-                <FleetVehicleCard
-                  key={veh.id}
-                  vehicle={veh}
-                  onEdit={handleEditVehicle}
-                  onDelete={handleDeleteVehicle}
-                  onSetPrimary={handleSetPrimary}
-                />
-              ))}
-            </div>
+            {viewMode === 'grid' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                {paginatedFleet.map((veh) => (
+                  <FleetVehicleCard
+                    key={veh.id}
+                    vehicle={veh}
+                    onEdit={handleEditVehicle}
+                    onDelete={handleDeleteVehicle}
+                    onSetPrimary={handleSetPrimary}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="bg-white rounded-3xl border border-[#E5EDE8] shadow-xs overflow-hidden divide-y divide-[#E5EDE8]">
+                {paginatedFleet.map((veh) => (
+                  <div
+                    key={veh.id}
+                    className="p-4 sm:p-5 hover:bg-[#F8FAF8] transition-colors grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_130px_auto] items-center gap-3 lg:gap-4"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-extrabold text-sm text-[#0B3326]">
+                          {veh.vehicleNumber}
+                        </span>
+                        {veh.isPrimary && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EBF5F0] text-[#059669]">
+                            Primary
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#566861] truncate">
+                        {veh.vehicleType || 'Commercial Truck'} {veh.bodyType ? `• ${veh.bodyType}` : ''}
+                      </p>
+                    </div>
+
+                    <div className="min-w-0">
+                      <p className="text-[10px] uppercase font-bold tracking-wider text-[#566861]">Driver</p>
+                      <p className="text-xs font-semibold text-[#0B3326] truncate mt-0.5">
+                        {veh.driverName || 'Assigned Driver'} {veh.driverPhone ? `(${veh.driverPhone})` : ''}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-[10px] uppercase font-bold tracking-wider text-[#566861]">Max Load</p>
+                      <p className="text-sm font-extrabold text-[#0B3326] mt-0.5">
+                        {Number(veh.maxCapacityKg || 0).toLocaleString('en-IN')} kg
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 lg:justify-end flex-wrap">
+                      {!veh.isPrimary && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleSetPrimary(veh.id)}
+                          className="text-xs font-bold cursor-pointer"
+                        >
+                          Set Primary
+                        </Button>
+                      )}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleEditVehicle(veh)}
+                        className="text-xs font-bold cursor-pointer"
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleDeleteVehicle(veh.id)}
+                        className="text-xs font-bold text-red-600 border-red-200 hover:bg-red-50 cursor-pointer"
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <Pagination
               currentPage={currentPage}
