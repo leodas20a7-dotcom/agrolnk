@@ -60,6 +60,7 @@ import {
   getWarehouseReceipts,
   getWarehouseProfile,
   getWarehouseOperatorProfile,
+  getManagedWarehouses,
   dispatchProduceFromWarehouse,
   calculateMonthlyRentDeadline,
   calculateStorageRentalDues,
@@ -128,6 +129,8 @@ export default function WarehouseDashboard({ currentUser, onNavigate, pageMode =
   const [statusFilter, setStatusFilter] = useState('active'); // 'active' | 'available' | 'listed' | 'all'
   const [commodityFilter, setCommodityFilter] = useState('all');
   const [chamberFilter, setChamberFilter] = useState('all');
+  const [managedWarehouses, setManagedWarehouses] = useState([]);
+  const [selectedFacilityId, setSelectedFacilityId] = useState('all');
 
   const loadData = async (showFlash = false) => {
     if (showFlash) {
@@ -135,17 +138,39 @@ export default function WarehouseDashboard({ currentUser, onNavigate, pageMode =
     }
     try {
       const activeUser = currentUser || getCurrentUser() || user;
-      const storedProfile = (await getWarehouseOperatorProfile(activeUser.id || activeUser.email)) || getWarehouseProfile(activeUser.id, activeUser.email);
-      setProfile(storedProfile);
+      const [rawProfile, managed] = await Promise.all([
+        getWarehouseOperatorProfile(activeUser.id || activeUser.email),
+        activeUser?.id ? getManagedWarehouses(activeUser.id) : Promise.resolve([]),
+      ]);
+      const storedProfile = rawProfile || getWarehouseProfile(activeUser.id, activeUser.email);
+      const safeManaged = Array.isArray(managed) ? managed : [];
+      setManagedWarehouses(safeManaged);
 
-      // Auto-open setup if new warehouse user hasn't configured their facility
-      if (!storedProfile || !storedProfile.setupCompleted) {
+      const managedIds = safeManaged.map((w) => w.id);
+      const effectiveProfile = storedProfile
+        ? { ...storedProfile, managedWarehouseIds: managedIds, managedWarehouses: safeManaged }
+        : (safeManaged.length > 0
+            ? {
+                id: activeUser?.id,
+                email: activeUser?.email,
+                companyName: activeUser?.companyName || 'Tamil Nadu Warehouse Hub',
+                setupCompleted: true,
+                verificationStatus: 'verified',
+                kycStatus: 'verified',
+                managedWarehouseIds: managedIds,
+                managedWarehouses: safeManaged,
+              }
+            : null);
+      setProfile(effectiveProfile);
+
+      // Auto-open setup if new warehouse user hasn't configured their facility and manages no directory facilities
+      if ((!effectiveProfile || !effectiveProfile.setupCompleted) && safeManaged.length === 0) {
         setIsSetupModalOpen(true);
       }
 
       const [computedStats, inv, warehouseDeliveries] = await Promise.all([
-        getWarehouseOperatorStats(activeUser, storedProfile),
-        getWarehouseInventory(activeUser, storedProfile),
+        getWarehouseOperatorStats(activeUser, effectiveProfile, managedIds),
+        getWarehouseInventory(activeUser, effectiveProfile, managedIds),
         activeUser?.id ? getBuyerDeliveries(activeUser.id) : Promise.resolve([]),
       ]);
       setStats(computedStats);
@@ -235,7 +260,10 @@ export default function WarehouseDashboard({ currentUser, onNavigate, pageMode =
   }, [user.id, user.email]);
 
   // Segregate Active In-Storage vs Requests vs In-Transit vs Dispatched Lots
-  const safeInventory = Array.isArray(inventory) ? inventory : [];
+  const rawSafeInventory = Array.isArray(inventory) ? inventory : [];
+  const safeInventory = selectedFacilityId === 'all'
+    ? rawSafeInventory
+    : rawSafeInventory.filter((r) => r.warehouseId === selectedFacilityId);
   const quoteRequests = safeInventory.filter((r) => !r.status || r.status === 'quote_requested' || r.status === 'deposit_requested' || r.status === 'waiting_for_quote' || r.status === 'pending' || r.status === 'requested');
   const quotedPendingFarmer = safeInventory.filter((r) => r.status === 'quote_provided' || r.status === 'quoted');
   const inTransitLots = safeInventory.filter((r) => r.status === 'in_transit' || r.status === 'transit');
@@ -243,9 +271,20 @@ export default function WarehouseDashboard({ currentUser, onNavigate, pageMode =
   const dispatchedLots = safeInventory.filter((r) => r.status === 'dispatched' || r.status === 'released' || r.status === 'fulfilled');
   const totalInwardPending = quoteRequests.length + inTransitLots.length;
 
+  const selectedManagedFacility = selectedFacilityId === 'all'
+    ? null
+    : managedWarehouses.find((w) => w.id === selectedFacilityId) || null;
+  const totalManagedCapacity = managedWarehouses.reduce((sum, w) => sum + Number(w.capacityTotal || 0), 0);
+
   const totalStoredTonnes = Number((activeLots.reduce((sum, r) => sum + (Number(r.totalQuantity) || 0), 0) / 1000).toFixed(1));
-  const isSetupCompleted = Boolean(profile?.setupCompleted && Number(profile?.totalCapacityTonnes) > 0);
-  const totalCapacityTonnes = isSetupCompleted ? Number(profile.totalCapacityTonnes) : 0;
+  const isSetupCompleted = Boolean(
+    (profile?.setupCompleted && Number(profile?.totalCapacityTonnes) > 0) || managedWarehouses.length > 0
+  );
+  const totalCapacityTonnes = selectedManagedFacility
+    ? Number(selectedManagedFacility.capacityTotal || 0)
+    : totalManagedCapacity > 0
+    ? totalManagedCapacity
+    : (isSetupCompleted ? Number(profile.totalCapacityTonnes) : 0);
   const occupancyPercent = totalCapacityTonnes > 0 ? Number(((totalStoredTonnes / totalCapacityTonnes) * 100).toFixed(1)) : 0;
 
   // Enhance active lots with real-time rent deadlines & delay calculations
@@ -475,6 +514,40 @@ export default function WarehouseDashboard({ currentUser, onNavigate, pageMode =
   return (
     <DashboardLayout currentUser={user} onNavigate={onNavigate}>
       <div className="space-y-8 text-left">
+
+        {managedWarehouses.length > 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-white border border-[#E5EDE8] shadow-xs">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[#EBF5F0] text-[#0B3326] flex items-center justify-center shrink-0">
+                <Building2 className="w-4 h-4 text-[#10B981]" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#0B3326]">
+                  Managed Directory Facilities ({managedWarehouses.length})
+                </p>
+                <p className="text-[11px] text-[#566861] truncate">
+                  {selectedManagedFacility
+                    ? `${selectedManagedFacility.name} • ${selectedManagedFacility.district} (${selectedManagedFacility.capacityTotal.toLocaleString('en-IN')} MT)`
+                    : `Viewing all ${managedWarehouses.length} assigned facilities (${totalManagedCapacity.toLocaleString('en-IN')} MT total capacity)`}
+                </p>
+              </div>
+            </div>
+            <div className="w-full sm:w-80 shrink-0">
+              <SearchableSelect
+                options={[
+                  { value: 'all', label: `All Managed Facilities (${managedWarehouses.length})` },
+                  ...managedWarehouses.map((w) => ({
+                    value: w.id,
+                    label: `${w.name} — ${w.district} (${w.capacityTotal.toLocaleString('en-IN')} MT)`,
+                  })),
+                ]}
+                value={selectedFacilityId}
+                onChange={(val) => setSelectedFacilityId(val || 'all')}
+                buttonClassName="bg-[#F8FAF8]"
+              />
+            </div>
+          </div>
+        )}
         
         {/* Dedicated Subpage Header (when on Gate Inbound / Inventory / Chambers) */}
         {pageMode !== 'dashboard' && (

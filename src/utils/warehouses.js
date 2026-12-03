@@ -105,7 +105,7 @@ export async function getWarehouseReceipts() {
  * Matches by exact warehouse ID, user/profile UUID, operator email, WDRA code, or exact facility name.
  * Prevents generic chamber collision or cross-tenant data leakage.
  */
-export function isWarehouseMatch(r, userOrId, profile = null) {
+export function isWarehouseMatch(r, userOrId, profile = null, managedWarehouseIds = null) {
   if (!r) return false;
   if (!userOrId && !profile) return false;
 
@@ -121,10 +121,15 @@ export function isWarehouseMatch(r, userOrId, profile = null) {
   const rWarehouseName = String(r.warehouseName || r.warehouse_name || '').toLowerCase().trim();
   const rWdra = String(r.wdraCode || r.wdra_code || '').toLowerCase().trim();
 
-  // 1. Primary & Most Secure: Exact warehouse ID / Profile UUID match
+  const managedSet = Array.isArray(managedWarehouseIds)
+    ? managedWarehouseIds
+    : (Array.isArray(profile?.managedWarehouseIds) ? profile.managedWarehouseIds : null);
+
+  // 1. Primary & Most Secure: Exact warehouse ID / Profile UUID / Managed Directory Warehouse ID match
   if (rWarehouseId) {
     if (targetId && rWarehouseId === targetId) return true;
     if (pId && rWarehouseId === pId) return true;
+    if (managedSet && managedSet.includes(rWarehouseId)) return true;
   }
 
   // 2. Exact email match
@@ -176,25 +181,30 @@ export async function getFarmerInventory(farmerId) {
 /**
  * Get all receipts for a specific warehouse operator from database (Strict Isolation)
  */
-export async function getWarehouseInventory(userOrId, profile = null) {
+export async function getWarehouseInventory(userOrId, profile = null, managedWarehouseIds = null) {
   if (!userOrId && !profile) return [];
 
   const all = await getWarehouseReceipts();
   // Strictly filter by warehouse match - never return another warehouse's lots or requests
-  return all.filter((r) => isWarehouseMatch(r, userOrId, profile));
+  return all.filter((r) => isWarehouseMatch(r, userOrId, profile, managedWarehouseIds));
 }
 
 /**
  * Get warehouse operator stats & receipts
  */
-export async function getWarehouseOperatorStats(userOrId, profile = null) {
+export async function getWarehouseOperatorStats(userOrId, profile = null, managedWarehouseIds = null) {
   try {
-    const receipts = await getWarehouseInventory(userOrId, profile);
+    const receipts = await getWarehouseInventory(userOrId, profile, managedWarehouseIds);
     const activeReceipts = receipts.filter((r) => r.status === 'stored' || r.status === 'partially_listed');
     const totalValuation = activeReceipts.reduce((sum, r) => sum + (r.estimatedValue || 0), 0);
     const totalStoredKg = activeReceipts.reduce((sum, r) => sum + (r.totalQuantity || 0), 0);
     const totalStoredTonnes = Number((totalStoredKg / 1000).toFixed(1));
-    const capacityTonnes = profile?.totalCapacityTonnes ? Number(profile.totalCapacityTonnes) : 2000;
+    const managedCap = Array.isArray(profile?.managedWarehouses) && profile.managedWarehouses.length > 0
+      ? profile.managedWarehouses.reduce((sum, w) => sum + Number(w.capacityTotal || 0), 0)
+      : 0;
+    const capacityTonnes = managedCap > 0
+      ? managedCap
+      : (profile?.totalCapacityTonnes ? Number(profile.totalCapacityTonnes) : 2000);
     const computedOccupancy = capacityTonnes > 0 ? Number(((totalStoredTonnes / capacityTonnes) * 100).toFixed(1)) : 0;
 
     const u = typeof userOrId === 'object' ? userOrId : { id: userOrId };
@@ -1153,6 +1163,7 @@ export async function getWarehouses() {
       if (!profError && Array.isArray(dbProfiles)) {
         dbProfiles.forEach((p) => {
           const meta = p.meta || {};
+          if (meta.managesDirectoryWarehouses) return;
           const isVerified = p.kyc_status === 'verified' || meta.verificationStatus === 'verified';
 
           if (isVerified) {
@@ -1317,6 +1328,42 @@ export async function getWarehouses() {
     }
 
     return activeWarehouses;
+  }, 15000);
+}
+
+export async function getManagedWarehouses(userId) {
+  if (!userId) return [];
+  return cachedFetch(`warehouses:managed:${userId}`, async () => {
+    try {
+      const { data, error } = await supabase
+        .from('warehouses')
+        .select('id, name, operator_name, state, district, address, capacity_total, capacity_available, unit, is_cold_storage, temperature_range, storage_fee_per_mt_monthly, chambers, remarks, operator_id')
+        .eq('operator_id', String(userId))
+        .order('district', { ascending: true })
+        .order('name', { ascending: true });
+
+      if (error || !Array.isArray(data)) return [];
+      return data.map((row) => ({
+        id: row.id,
+        name: row.name,
+        operatorName: row.operator_name || '',
+        state: row.state || 'Tamil Nadu',
+        district: row.district || '',
+        address: row.address || '',
+        capacityTotal: Number(row.capacity_total || 0),
+        capacityAvailable: Number(row.capacity_available ?? row.capacity_total ?? 0),
+        unit: row.unit || 'MT',
+        isColdStorage: Boolean(row.is_cold_storage),
+        temperatureRange: row.temperature_range || '',
+        monthlyRatePerTonne: Number(row.storage_fee_per_mt_monthly || 350),
+        chambers: Array.isArray(row.chambers) ? row.chambers : [],
+        remarks: row.remarks || '',
+        operatorId: row.operator_id || null,
+      }));
+    } catch (err) {
+      console.warn('getManagedWarehouses error:', err);
+      return [];
+    }
   }, 15000);
 }
 
