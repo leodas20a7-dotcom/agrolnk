@@ -342,15 +342,23 @@ export default function WarehouseDashboard({ currentUser, onNavigate, pageMode =
   const isKycPending = !isKycVerified && (profileKycStatus === 'pending' || Boolean(profile?.hasPendingReview));
   const isKycRejected = !isKycVerified && (profileKycStatus === 'rejected' || userKycStatus === 'rejected');
 
-  const warehouseName = isSetupCompleted
+  const warehouseName = selectedManagedFacility
+    ? selectedManagedFacility.name
+    : isSetupCompleted
     ? (profile?.companyName || profile?.warehouseName || 'Agri Storage Hub')
     : (user.companyName || profile?.companyName || profile?.warehouseName || (user.name ? `${user.name} Agri Logistics` : 'Agri Storage Terminal'));
   
-  const wdraCode = isSetupCompleted && profile?.wdraCode
+  const wdraCode = selectedManagedFacility
+    ? (selectedManagedFacility.operatorName || 'State / Regulated Storage')
+    : isSetupCompleted && profile?.wdraCode
     ? profile.wdraCode
+    : managedWarehouses.length > 0
+    ? `TN Network (${managedWarehouses.length} Facilities)`
     : 'Pending Facility Setup & KYC Submission';
 
-  const facilityAddress = isSetupCompleted && profile?.address 
+  const facilityAddress = selectedManagedFacility
+    ? (selectedManagedFacility.address || `${selectedManagedFacility.district}, ${selectedManagedFacility.state}`)
+    : isSetupCompleted && profile?.address 
     ? `${profile.address}${profile.district ? `, ${profile.district}` : ''}${profile.pincode ? ` - ${profile.pincode}` : ''}`
     : user.district
     ? `${user.district}${user.state ? `, ${user.state}` : ''} (Address not verified)`
