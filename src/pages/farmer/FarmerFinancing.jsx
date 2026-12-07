@@ -31,7 +31,8 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { getFarmerOrders } from '../../utils/orders';
-import { getFarmerFinancingRequests, getFinancingRequestForOrder } from '../../utils/financing';
+import { getFarmerFinancingRequests, getFinancingRequestForOrder, updateFinancingStatus } from '../../utils/financing';
+import { toast } from '../../context/ToastContext';
 import { showGlobalLoader, hideGlobalLoader } from '../../context/LoadingContext';
 
 export default function FarmerFinancing({ currentUser, onNavigate, navState }) {
@@ -139,6 +140,18 @@ export default function FarmerFinancing({ currentUser, onNavigate, navState }) {
     (requestsPage - 1) * ITEMS_PER_PAGE,
     requestsPage * ITEMS_PER_PAGE
   );
+
+  const handleWithdrawRequest = async (req) => {
+    if (!window.confirm(`Withdraw loan application ${req.requestNumber || req.id}?`)) return;
+    try {
+      await updateFinancingStatus(req.id || req.requestNumber, 'cancelled', {
+        reviewNotes: 'Withdrawn by farmer borrower',
+      });
+      toast.success(`Loan application ${req.requestNumber || ''} withdrawn.`);
+    } catch (err) {
+      toast.error(err?.message || 'Unable to withdraw loan application.');
+    }
+  };
 
   return (
     <DashboardLayout currentUser={user} onNavigate={onNavigate}>
@@ -399,6 +412,7 @@ export default function FarmerFinancing({ currentUser, onNavigate, navState }) {
                       key={request.id}
                       request={request}
                       viewerRole="farmer"
+                      onWithdraw={handleWithdrawRequest}
                       onView={(item) => {
                         if (item.status === 'offer_received') {
                           setSelectedOfferForAcceptance(item);
@@ -416,6 +430,7 @@ export default function FarmerFinancing({ currentUser, onNavigate, navState }) {
                       key={request.id}
                       request={request}
                       viewerRole="farmer"
+                      onWithdraw={handleWithdrawRequest}
                       onView={(item) => {
                         if (item.status === 'offer_received') {
                           setSelectedOfferForAcceptance(item);

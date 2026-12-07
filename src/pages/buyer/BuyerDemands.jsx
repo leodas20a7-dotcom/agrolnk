@@ -30,7 +30,8 @@ import {
   getBuyerDemands,
   getDemandOffers,
   acceptDemandOffer,
-  convertDemandToLiveAuction
+  convertDemandToLiveAuction,
+  closeBuyerDemand
 } from '../../utils/demands';
 import { showGlobalLoader, hideGlobalLoader } from '../../context/LoadingContext';
 import { useToast } from '../../context/ToastContext';
@@ -474,6 +475,26 @@ export default function BuyerDemands({ currentUser, onNavigate }) {
                           <Zap className="w-3 h-3 text-amber-500" />
                           Launch Live Reverse Tender
                         </button>
+                      )}
+
+                      {isOpen && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={async () => {
+                            if (!window.confirm(`Close and withdraw demand for ${demand.commodity}? Any unaccepted offers will be declined.`)) return;
+                            try {
+                              await closeBuyerDemand(demand.id);
+                              toast.success(`Demand for ${demand.commodity} closed.`);
+                              fetchDemands();
+                            } catch (err) {
+                              toast.error(err?.message || 'Failed to close demand.');
+                            }
+                          }}
+                          className="text-xs font-semibold border-rose-300 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                        >
+                          Close Demand
+                        </Button>
                       )}
                     </div>
                   </div>

@@ -2073,3 +2073,58 @@ export async function rejectWarehouseProfileModification(userId, reason = 'Modif
     return null;
   }
 }
+
+/**
+ * Fetch outbound Marketplace deliveries originating from this warehouse (by warehouseId or receiptNumber)
+ */
+export async function getWarehouseOutboundDeliveries(warehouseIds = [], receiptNumbers = []) {
+  try {
+    const whSet = new Set((warehouseIds || []).filter(Boolean).map(String));
+    const rcptSet = new Set((receiptNumbers || []).filter(Boolean).map(String));
+    if (whSet.size === 0 && rcptSet.size === 0) return [];
+
+    const { data, error } = await supabase
+      .from('deliveries')
+      .select('id, delivery_number, order_id, order_number, farmer_id, farmer_name, buyer_id, buyer_name, transporter_id, transporter_name, commodity, variety, grade, quantity, unit, status, pickup_location, delivery_location, pickup_otp, created_at, updated_at')
+      .neq('status', 'cancelled')
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    if (error || !Array.isArray(data)) return [];
+
+    return data
+      .filter((row) => {
+        const p = row.pickup_location || {};
+        return (
+          (p.warehouseId && whSet.has(String(p.warehouseId))) ||
+          (p.originReceiptNumber && rcptSet.has(String(p.originReceiptNumber)))
+        );
+      })
+      .map((row) => ({
+        id: row.id,
+        deliveryNumber: row.delivery_number,
+        orderId: row.order_id,
+        orderNumber: row.order_number,
+        farmerId: row.farmer_id,
+        farmerName: row.farmer_name,
+        buyerId: row.buyer_id,
+        buyerName: row.buyer_name,
+        transporterId: row.transporter_id,
+        transporterName: row.transporter_name,
+        commodity: row.commodity,
+        variety: row.variety,
+        grade: row.grade,
+        quantity: Number(row.quantity || 0),
+        unit: row.unit || 'kg',
+        status: row.status,
+        pickupLocation: row.pickup_location || {},
+        deliveryLocation: row.delivery_location || {},
+        pickupOtpVerified: ['picked_up', 'dispatched', 'in_transit', 'delivered', 'completed', 'returning_to_origin'].includes(String(row.status || '').toLowerCase()),
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }));
+  } catch (err) {
+    console.warn('getWarehouseOutboundDeliveries notice:', err);
+    return [];
+  }
+}

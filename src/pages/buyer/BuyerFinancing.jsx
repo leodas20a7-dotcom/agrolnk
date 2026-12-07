@@ -27,7 +27,8 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { getBuyerOrders } from '../../utils/orders';
-import { getBuyerFinancingRequests, getFinancingRequestForOrder } from '../../utils/financing';
+import { getBuyerFinancingRequests, getFinancingRequestForOrder, updateFinancingStatus } from '../../utils/financing';
+import { toast } from '../../context/ToastContext';
 import { getCurrentUser, getResolvedUserKycStatus } from '../../utils/auth';
 import { showGlobalLoader, hideGlobalLoader } from '../../context/LoadingContext';
 import { subscribeToCrossTabSync } from '../../utils/syncChannel';
@@ -123,6 +124,18 @@ export default function BuyerFinancing({ currentUser, onNavigate }) {
 
   const kycStatus = getResolvedUserKycStatus(user);
   const isKycVerified = kycStatus === 'verified';
+
+  const handleWithdrawRequest = async (req) => {
+    if (!window.confirm(`Withdraw credit application ${req.requestNumber || req.id}?`)) return;
+    try {
+      await updateFinancingStatus(req.id || req.requestNumber, 'cancelled', {
+        reviewNotes: 'Withdrawn by buyer borrower',
+      });
+      toast.success(`Credit application ${req.requestNumber || ''} withdrawn.`);
+    } catch (err) {
+      toast.error(err?.message || 'Unable to withdraw credit application.');
+    }
+  };
 
   return (
     <DashboardLayout currentUser={user} onNavigate={onNavigate}>
@@ -314,6 +327,7 @@ export default function BuyerFinancing({ currentUser, onNavigate }) {
                       key={request.id}
                       request={request}
                       viewerRole="buyer"
+                      onWithdraw={handleWithdrawRequest}
                       onView={(item) => {
                         if (item.status === 'offer_received') {
                           setSelectedOfferForAcceptance(item);
@@ -331,6 +345,7 @@ export default function BuyerFinancing({ currentUser, onNavigate }) {
                       key={request.id}
                       request={request}
                       viewerRole="buyer"
+                      onWithdraw={handleWithdrawRequest}
                       onView={(item) => {
                         if (item.status === 'offer_received') {
                           setSelectedOfferForAcceptance(item);

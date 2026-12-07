@@ -1,5 +1,5 @@
 import React from 'react';
-import { Eye, Gavel, Clock, Trophy, Zap, ShoppingBag, MapPin, Edit2, Trash2, Building2 } from 'lucide-react';
+import { Eye, Gavel, Clock, Trophy, Zap, ShoppingBag, MapPin, Edit2, Trash2, Building2, RotateCcw } from 'lucide-react';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 
@@ -8,6 +8,7 @@ export default function AuctionRow({
   timeNow = Date.now(),
   onNavigate,
   onEarlyAccept,
+  onReopen,
   onViewHistory,
   onEdit,
   onDelete,
@@ -179,16 +180,30 @@ export default function AuctionRow({
         )}
 
         {isCompleted && (
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => onNavigate('farmer-orders')}
-            icon={ShoppingBag}
-            iconPosition="left"
-            className="text-xs font-bold py-2 cursor-pointer"
-          >
-            View Order
-          </Button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => onNavigate('farmer-orders')}
+              icon={ShoppingBag}
+              iconPosition="left"
+              className="text-xs font-bold py-2 cursor-pointer"
+            >
+              View Order
+            </Button>
+            {onReopen && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onReopen(auction)}
+                icon={RotateCcw}
+                iconPosition="left"
+                className="text-xs font-bold py-2 border-amber-300 text-amber-800 hover:bg-amber-50 cursor-pointer"
+              >
+                Re-open (If Unpaid)
+              </Button>
+            )}
+          </div>
         )}
       </div>
     </div>

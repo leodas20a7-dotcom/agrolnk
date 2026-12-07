@@ -7,6 +7,16 @@ import { cachedFetch, invalidateCache } from './requestCache';
 let lastAuctionFinalizeCheckAt = 0;
 let inFlightFinalizePromise = null;
 
+export function parseAuctionWarehouseOrigin(row) {
+  const desc = row?.description || '';
+  const whMatch = desc.match(/<!--agrolnk:warehouse_id:(.*?)-->/);
+  const rcptMatch = desc.match(/<!--agrolnk:receipt_no:(.*?)-->/);
+  return {
+    originWarehouseId: row?.origin_warehouse_id || (whMatch ? decodeURIComponent(whMatch[1]) : null),
+    originReceiptNumber: row?.origin_receipt_number || (rcptMatch ? decodeURIComponent(rcptMatch[1]) : null),
+  };
+}
+
 function mapAuctionFromDb(row) {
   if (!row) return null;
 
@@ -49,6 +59,8 @@ function mapAuctionFromDb(row) {
 
   let landmark = row.landmark || '';
 
+  const { originWarehouseId, originReceiptNumber } = parseAuctionWarehouseOrigin(row);
+
   const cleanDescription = (row.description || '')
     .replace(/<!--agrolnk:village:.*?-->\n?/g, '')
     .replace(/<!--agrolnk:org_name:.*?-->\n?/g, '')
@@ -56,6 +68,8 @@ function mapAuctionFromDb(row) {
     .replace(/<!--agrolnk:bid_step:.*?-->\n?/g, '')
     .replace(/<!--agrolnk:reverse_reserve_price:.*?-->\n?/g, '')
     .replace(/<!--agrolnk:landmark:.*?-->\n?/g, '')
+    .replace(/<!--agrolnk:warehouse_id:.*?-->\n?/g, '')
+    .replace(/<!--agrolnk:receipt_no:.*?-->\n?/g, '')
     .trim();
 
   return {
@@ -68,6 +82,8 @@ function mapAuctionFromDb(row) {
     grade: row.grade,
     quantity: Number(row.quantity),
     unit: row.unit,
+    originWarehouseId,
+    originReceiptNumber,
     startingBid: Number(row.base_price),
     reservePrice,
     currentBid: Number(row.current_bid),
@@ -442,6 +458,12 @@ export async function createAuction(auctionData) {
     if (auctionData.landmark) {
       metaTags += `\n<!--agrolnk:landmark:${encodeURIComponent(auctionData.landmark)}-->`;
     }
+    if (auctionData.originWarehouseId) {
+      metaTags += `\n<!--agrolnk:warehouse_id:${encodeURIComponent(auctionData.originWarehouseId)}-->`;
+    }
+    if (auctionData.originReceiptNumber) {
+      metaTags += `\n<!--agrolnk:receipt_no:${encodeURIComponent(auctionData.originReceiptNumber)}-->`;
+    }
     const fullDesc = auctionData.description ? `${metaTags}\n${auctionData.description}` : metaTags;
 
     const dbRow = {
@@ -806,5 +828,93 @@ export async function deleteAuction(auctionId) {
   } catch {}
 
   return { success: true };
+}
+
+/**
+ * Re-open a completed auction if the winning bidder failed to fund escrow
+ */
+export async function reopenUnpaidAuction(auctionId, extendHours = 24) {
+  if (!auctionId) throw new Error('Auction ID is required.');
+
+  const { data: auctionRow, error: aErr } = await supabase
+    .from('auctions')
+    .select('*')
+    .eq('id', auctionId)
+    .maybeSingle();
+
+  if (aErr || !auctionRow) {
+    throw aErr || new Error('Auction not found.');
+  }
+
+  // Check if any winning order for this auction is already paid/locked/completed
+  const { data: linkedOrders } = await supabase
+    .from('orders')
+    .select('id, order_number, status, escrow_status')
+    .eq('listing_id', auctionId)
+    .neq('status', 'cancelled');
+
+  const fundedOrder = (linkedOrders || []).find((o) =>
+    ['funded', 'escrow_secured', 'escrow_locked', 'locked', 'held', 'released'].includes(
+      String(o.escrow_status || '').toLowerCase()
+    ) || ['delivered', 'completed', 'dispatched', 'in_transit'].includes(String(o.status || '').toLowerCase())
+  );
+
+  if (fundedOrder) {
+    throw new Error(
+      `Cannot re-open: Winning bidder already funded escrow for Order #${fundedOrder.order_number || fundedOrder.id}.`
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  // Cancel any unpaid/stale orders and deliveries for this defaulted win
+  for (const unpaid of linkedOrders || []) {
+    await supabase
+      .from('orders')
+      .update({
+        status: 'cancelled',
+        cancellation_reason: 'Auction winner failed to fund escrow — lot re-opened',
+        cancelled_by: 'farmer',
+        cancelled_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', unpaid.id);
+
+    await supabase
+      .from('deliveries')
+      .update({ status: 'cancelled', updated_at: nowIso })
+      .or(`order_id.eq.${unpaid.id},order_number.eq.${unpaid.order_number}`)
+      .neq('status', 'completed');
+  }
+
+  // Clear previous bids and re-open auction for extendHours
+  await supabase.from('auction_bids').delete().eq('auction_id', auctionId);
+
+  const newEndTime = new Date(Date.now() + Math.max(1, Number(extendHours || 24)) * 3600000).toISOString();
+  const { data: updated, error: updErr } = await supabase
+    .from('auctions')
+    .update({
+      status: 'live',
+      start_time: nowIso,
+      end_time: newEndTime,
+      current_bid: Number(auctionRow.base_price || 1),
+      highest_bidder_id: null,
+      highest_bidder_name: null,
+      total_bids: 0,
+      updated_at: nowIso,
+    })
+    .eq('id', auctionId)
+    .select()
+    .single();
+
+  if (updErr) throw updErr;
+
+  invalidateCache('auctions:', 'orders:', 'deliveries:');
+  try {
+    window.dispatchEvent(new CustomEvent('agrolnk_auctions_updated', { detail: mapAuctionFromDb(updated) }));
+    window.dispatchEvent(new CustomEvent('agrolnk_orders_updated'));
+    window.dispatchEvent(new Event('storage'));
+  } catch {}
+
+  return mapAuctionFromDb(updated);
 }
 

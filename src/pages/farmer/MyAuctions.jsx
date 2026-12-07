@@ -30,7 +30,7 @@ import {
   Trash2,
   AlertTriangle
 } from 'lucide-react';
-import { getFarmerAuctions, deleteAuction } from '../../utils/auctions';
+import { getFarmerAuctions, deleteAuction, reopenUnpaidAuction } from '../../utils/auctions';
 import { showGlobalLoader, hideGlobalLoader } from '../../context/LoadingContext';
 import { toast } from '../../context/ToastContext';
 
@@ -145,6 +145,16 @@ export default function MyAuctions({ currentUser, onNavigate }) {
   };
 
   const safeAuctions = Array.isArray(auctions) ? auctions : [];
+
+  const handleReopenAuction = async (auction) => {
+    if (!window.confirm(`Re-open "${auction.commodity}" auction for 24 hours? (Only works if the winning bidder has not funded escrow.)`)) return;
+    try {
+      await reopenUnpaidAuction(auction.id, 24);
+      toast.success('Auction re-opened for 24 hours!');
+    } catch (err) {
+      toast.error(err?.message || 'Cannot re-open this auction.');
+    }
+  };
 
   const tabs = [
     { id: 'all', label: 'All Auctions', count: safeAuctions.length },
@@ -440,16 +450,28 @@ export default function MyAuctions({ currentUser, onNavigate }) {
                           )}
 
                           {isCompleted && (
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => onNavigate('farmer-orders')}
-                              icon={ShoppingBag}
-                              iconPosition="left"
-                              className="text-xs font-bold py-2 cursor-pointer"
-                            >
-                              View Order
-                            </Button>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() => onNavigate('farmer-orders')}
+                                icon={ShoppingBag}
+                                iconPosition="left"
+                                className="text-xs font-bold py-2 cursor-pointer"
+                              >
+                                View Order
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleReopenAuction(auction)}
+                                icon={RotateCcw}
+                                iconPosition="left"
+                                className="text-xs font-bold py-2 border-amber-300 text-amber-800 hover:bg-amber-50 cursor-pointer"
+                              >
+                                Re-open (If Unpaid)
+                              </Button>
+                            </div>
                           )}
                         </div>
                       </div>
@@ -466,6 +488,7 @@ export default function MyAuctions({ currentUser, onNavigate }) {
                     timeNow={timeNow}
                     onNavigate={onNavigate}
                     onEarlyAccept={(a) => setSelectedAuctionForEarlyAccept(a)}
+                    onReopen={handleReopenAuction}
                     onEdit={handleEditAuction}
                     onDelete={(a) => setAuctionToDelete(a)}
                   />

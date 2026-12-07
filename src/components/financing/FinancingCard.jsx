@@ -16,6 +16,7 @@ export default function FinancingCard({
   request,
   viewerRole = 'farmer', // 'farmer' | 'buyer' | 'financier'
   onView,
+  onWithdraw,
 }) {
   const isApproved = request.status === 'approved' || request.status === 'disbursed';
   const displayAmount = isApproved && Number(request.approvedAmount) > 0 ? Number(request.approvedAmount) : Number(request.requestedAmount || 0);
@@ -126,6 +127,19 @@ export default function FinancingCard({
               }
             />
           )}
+
+          {viewerRole !== 'financier' &&
+            onWithdraw &&
+            (request.status === 'pending' || request.status === 'under_review' || request.status === 'offer_received') && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onWithdraw(request)}
+                className="text-xs font-bold py-2 px-3 border-rose-300 text-rose-700 hover:bg-rose-50 cursor-pointer"
+              >
+                Withdraw
+              </Button>
+            )}
 
           <Button
             variant={

@@ -16,6 +16,7 @@ export default function FinancingRow({
   request,
   viewerRole = 'farmer',
   onView,
+  onWithdraw,
   onSendReminder,
 }) {
   const isApproved = request.status === 'approved' || request.status === 'disbursed';
@@ -160,6 +161,19 @@ export default function FinancingRow({
             }
           />
         )}
+
+        {!isFinancier &&
+          onWithdraw &&
+          (request.status === 'pending' || request.status === 'under_review' || request.status === 'offer_received') && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onWithdraw(request)}
+              className="text-xs font-bold py-1.5 px-2.5 border-rose-300 text-rose-700 hover:bg-rose-50 cursor-pointer shrink-0"
+            >
+              Withdraw
+            </Button>
+          )}
 
         <Button
           variant={

@@ -66,6 +66,7 @@ import {
   calculateStorageRentalDues,
   recordWarehouseRentPayment,
   confirmWarehouseReturnGateIn,
+  getWarehouseOutboundDeliveries,
 } from '../../utils/warehouses';
 import { getResolvedUserKycStatus, fetchCurrentProfile, getCurrentUser } from '../../utils/auth';
 import { getBuyerDeliveries, getDeliverySecretPins } from '../../utils/deliveries';
@@ -110,6 +111,7 @@ export default function WarehouseDashboard({ currentUser, onNavigate, pageMode =
   const [isBankModalOpen, setIsBankModalOpen] = useState(false);
   const [bankDetails, setBankDetails] = useState(() => getUserBankDetails(user.id));
   const [inboundDeliveries, setInboundDeliveries] = useState([]);
+  const [outboundDeliveries, setOutboundDeliveries] = useState([]);
   const [deliveryPinsById, setDeliveryPinsById] = useState({});
   const [selectedDelivery, setSelectedDelivery] = useState(null);
 
@@ -180,6 +182,9 @@ export default function WarehouseDashboard({ currentUser, onNavigate, pageMode =
 
       const safeDeliveries = Array.isArray(warehouseDeliveries) ? warehouseDeliveries : [];
       setInboundDeliveries(safeDeliveries);
+      const receiptNos = safeInv.map((r) => r.receiptNumber).filter(Boolean);
+      const outDelivs = await getWarehouseOutboundDeliveries(managedIds, receiptNos);
+      setOutboundDeliveries(Array.isArray(outDelivs) ? outDelivs : []);
       const inTransitDelivs = safeDeliveries.filter((d) => d.status === 'in_transit');
       if (inTransitDelivs.length > 0) {
         const pinEntries = await Promise.all(
@@ -1228,7 +1233,10 @@ export default function WarehouseDashboard({ currentUser, onNavigate, pageMode =
 
               {/* Mid-Transit Return-to-Origin (RTO) Gate-In */}
               {(() => {
-                const rtoDeliveries = (Array.isArray(deliveries) ? deliveries : []).filter(
+                const combinedDelivs = Array.from(
+                  new Map([...inboundDeliveries, ...outboundDeliveries].map((d) => [d.id, d])).values()
+                );
+                const rtoDeliveries = combinedDelivs.filter(
                   (d) => d.status === 'returning_to_origin' &&
                     (!selectedFacilityId || selectedFacilityId === 'all' || d.pickupLocation?.warehouseId === selectedFacilityId)
                 );
@@ -1417,6 +1425,58 @@ export default function WarehouseDashboard({ currentUser, onNavigate, pageMode =
 
               </div>
             </div>
+
+            {/* Outbound Marketplace Gate Readiness (Buyer Paid — Transporter Coming for Pickup) */}
+            {(() => {
+              const readyOutbound = outboundDeliveries.filter(
+                (d) =>
+                  ['transport_requested', 'price_offered', 'assigned', 'picked_up', 'in_transit'].includes(d.status) &&
+                  (!selectedFacilityId || selectedFacilityId === 'all' || !d.pickupLocation?.warehouseId || d.pickupLocation.warehouseId === selectedFacilityId)
+              );
+              if (readyOutbound.length === 0) return null;
+              return (
+                <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-3 text-left">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h3 className="text-sm font-bold text-[#0B3326] flex items-center gap-2">
+                      <Truck className="w-4 h-4 text-[#10B981]" />
+                      Outbound Gate Readiness — Buyer Paid, Transporter Pickup ({readyOutbound.length})
+                    </h3>
+                    <span className="text-[11px] text-[#566861]">
+                      Verify driver details &amp; Pickup OTP before clicking <strong>Issue Gate Pass &amp; Dispatch</strong>
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {readyOutbound.map((deliv) => (
+                      <div key={deliv.id} className="p-3.5 rounded-xl bg-white border border-emerald-200/80 shadow-2xs space-y-2 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#0B3326]">{deliv.deliveryNumber} • Order #{deliv.orderNumber}</span>
+                          <Badge variant={deliv.pickupOtpVerified ? 'emerald' : deliv.transporterName ? 'teal' : 'amber'} size="xs">
+                            {deliv.pickupOtpVerified
+                              ? 'Pickup OTP Verified'
+                              : deliv.transporterName
+                              ? 'Transporter Assigned'
+                              : 'Awaiting Driver'}
+                          </Badge>
+                        </div>
+                        <div className="font-semibold text-[#14211D]">
+                          {deliv.commodity} • {deliv.quantity} {deliv.unit} → {deliv.deliveryLocation?.district || 'Buyer'}, {deliv.deliveryLocation?.state || ''}
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-[#566861] pt-1 border-t border-[#E5EDE8]">
+                          <span>
+                            Driver/Carrier: <strong className="text-[#14211D]">{deliv.transporterName || 'Assigning in Freight Pool'}</strong>
+                          </span>
+                          {deliv.pickupLocation?.originReceiptNumber && (
+                            <span className="font-mono text-[10px] bg-[#F8FAF8] px-2 py-0.5 rounded border border-[#E5EDE8]">
+                              {deliv.pickupLocation.originReceiptNumber}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Inventory List / Grid Content */}
             {filteredStoredLots.length > 0 ? (

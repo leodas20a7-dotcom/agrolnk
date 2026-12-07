@@ -9,6 +9,7 @@ import { convertVolume, normalizeUnitName } from './pricingUnits';
 import { calculateFreightFinancials } from './commission';
 import { deductListingQuantity } from './listings';
 import { resolveWarehousePickupLocation } from './warehouses';
+import { parseAuctionWarehouseOrigin } from './auctions';
 import { cachedFetch, invalidateCache } from './requestCache';
 
 function mapOrderFromDb(row) {
@@ -816,6 +817,19 @@ export async function createOrder(orderData) {
           if (srcListing?.origin_warehouse_id) {
             warehouseId = srcListing.origin_warehouse_id;
             receiptNum = receiptNum || srcListing.origin_receipt_number || null;
+          } else {
+            const { data: srcAuction } = await supabase
+              .from('auctions')
+              .select('id, description')
+              .eq('id', orderData.listingId)
+              .maybeSingle();
+            if (srcAuction) {
+              const parsed = parseAuctionWarehouseOrigin(srcAuction);
+              if (parsed.originWarehouseId) {
+                warehouseId = parsed.originWarehouseId;
+                receiptNum = receiptNum || parsed.originReceiptNumber || null;
+              }
+            }
           }
         }
         const whPickup = warehouseId
@@ -1481,6 +1495,21 @@ export async function depositOrderEscrow(orderId, paymentMetadata = {}) {
               srcListing.origin_warehouse_id,
               srcListing.origin_receipt_number
             );
+          } else {
+            const { data: srcAuction } = await supabase
+              .from('auctions')
+              .select('id, description')
+              .eq('id', order.listing_id)
+              .maybeSingle();
+            if (srcAuction) {
+              const parsed = parseAuctionWarehouseOrigin(srcAuction);
+              if (parsed.originWarehouseId) {
+                whPickup = await resolveWarehousePickupLocation(
+                  parsed.originWarehouseId,
+                  parsed.originReceiptNumber
+                );
+              }
+            }
           }
         }
 

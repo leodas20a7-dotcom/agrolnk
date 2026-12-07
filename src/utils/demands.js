@@ -571,3 +571,55 @@ export async function convertDemandToLiveAuction(demandId, durationHours = 2) {
 
   return data;
 }
+
+/**
+ * Close / Withdraw an open Buyer Reverse Demand before accepting any farmer offer
+ */
+export async function closeBuyerDemand(demandId) {
+  if (!demandId) throw new Error('Demand ID is required.');
+  const nowIso = new Date().toISOString();
+
+  const { data: existing, error: fetchErr } = await supabase
+    .from('buyer_demands')
+    .select('id, status')
+    .eq('id', demandId)
+    .maybeSingle();
+
+  if (fetchErr || !existing) {
+    throw fetchErr || new Error('Demand not found.');
+  }
+  if (existing.status !== 'open') {
+    throw new Error(`Cannot close demand: current status is "${existing.status}".`);
+  }
+
+  const { data, error } = await supabase
+    .from('buyer_demands')
+    .update({
+      status: 'closed',
+      updated_at: nowIso,
+    })
+    .eq('id', demandId)
+    .select()
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message || 'Failed to close demand.');
+  }
+
+  // Reject any pending submitted offers cleanly
+  try {
+    await supabase
+      .from('demand_offers')
+      .update({ status: 'rejected', updated_at: nowIso })
+      .eq('demand_id', demandId)
+      .eq('status', 'submitted');
+  } catch {}
+
+  invalidateCache('demands:');
+  try {
+    window.dispatchEvent(new CustomEvent('agrolnk_demands_updated', { detail: data }));
+    window.dispatchEvent(new Event('storage'));
+  } catch {}
+
+  return data;
+}

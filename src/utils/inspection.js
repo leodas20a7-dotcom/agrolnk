@@ -595,8 +595,104 @@ export async function arbitrateDispute(reportId, arbitrationData) {
     console.warn('Could not sync arbitration to Supabase:', err);
   }
 
-  invalidateCache('inspections:', 'orders:', 'notifications:');
+  invalidateCache('inspections:', 'orders:', 'deliveries:', 'notifications:', 'admin:');
   saveStoredInspections(all);
+
+  // Sync arbitration ruling back to the linked order & delivery in Supabase
+  const orderRef = all[index].orderId || all[index].orderNumber;
+  if (orderRef) {
+    try {
+      const nowIso = new Date().toISOString();
+      const { data: linkedOrder } = await supabase
+        .from('orders')
+        .select('*')
+        .or(`id.eq.${orderRef},order_number.eq.${orderRef}`)
+        .maybeSingle();
+
+      if (linkedOrder) {
+        const action = arbitrationData.action;
+        const refundAmt = Number(arbitrationData.refundAmount || 0);
+        const notes = arbitrationData.notes || '';
+        const arbitrator = arbitrationData.arbitratedBy || 'AgrowLink Platform Ombudsman';
+
+        let orderUpdate = {
+          admin_verified_by: arbitrator,
+          admin_call_notes: notes || `Arbitration: ${action}`,
+          admin_verified_at: nowIso,
+          updated_at: nowIso,
+        };
+
+        if (action === 'full_refund') {
+          orderUpdate = {
+            ...orderUpdate,
+            status: 'cancelled',
+            escrow_status: 'refund_pending',
+            cancelled_by: 'admin',
+            cancellation_reason: notes || 'Quality dispute: Full escrow refund ruled by Ombudsman',
+            cancelled_at: nowIso,
+            refund_amount: refundAmt > 0 ? refundAmt : Number(linkedOrder.grand_total_amount || linkedOrder.total_amount || 0),
+          };
+          // Cancel linked active delivery
+          await supabase
+            .from('deliveries')
+            .update({
+              status: 'cancelled',
+              cancellation_reason: notes || 'Quality dispute: Full escrow refund',
+              updated_at: nowIso,
+            })
+            .or(`order_id.eq.${linkedOrder.id},order_number.eq.${linkedOrder.order_number}`)
+            .neq('status', 'completed');
+        } else if (action === 'partial_refund') {
+          orderUpdate = {
+            ...orderUpdate,
+            escrow_status: 'partial_refund',
+            admin_verification_status: 'approved',
+            refund_amount: refundAmt,
+            net_seller_amount: Math.max(0, Number(linkedOrder.total_amount || 0) - refundAmt),
+          };
+        } else if (action === 'override_release') {
+          const canReleaseNow = linkedOrder.status === 'delivered' || Boolean(linkedOrder.buyer_confirmed_arrival);
+          orderUpdate = {
+            ...orderUpdate,
+            escrow_status: canReleaseNow ? 'released' : 'locked',
+            status: canReleaseNow ? 'completed' : linkedOrder.status,
+            admin_verification_status: 'approved',
+          };
+        }
+
+        const { data: updatedOrder, error: ordErr } = await supabase
+          .from('orders')
+          .update(orderUpdate)
+          .eq('id', linkedOrder.id)
+          .select()
+          .maybeSingle();
+
+        if (ordErr) {
+          // Fallback if optional audit columns are absent
+          await supabase
+            .from('orders')
+            .update({
+              status: orderUpdate.status || linkedOrder.status,
+              escrow_status: action === 'full_refund' ? 'refunded' : orderUpdate.escrow_status,
+              admin_verified_by: arbitrator,
+              admin_call_notes: notes,
+              admin_verified_at: nowIso,
+              updated_at: nowIso,
+            })
+            .eq('id', linkedOrder.id);
+        }
+
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('agrolnk_order_updated', { detail: updatedOrder || { id: linkedOrder.id, ...orderUpdate } }));
+          window.dispatchEvent(new CustomEvent('agrolnk_orders_updated'));
+          window.dispatchEvent(new Event('storage'));
+        }
+      }
+    } catch (syncErr) {
+      console.warn('Order sync after arbitration notice:', syncErr);
+    }
+  }
+
   return all[index];
 }
 
