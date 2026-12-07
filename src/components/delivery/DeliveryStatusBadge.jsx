@@ -40,6 +40,12 @@ export default function DeliveryStatusBadge({ status, size = 'sm' }) {
       icon: Navigation,
       dot: true,
     },
+    returning_to_origin: {
+      label: 'Returning to Origin',
+      variant: 'amber',
+      icon: Navigation,
+      dot: true,
+    },
     delivered: {
       label: 'Delivered',
       variant: 'teal',
@@ -51,6 +57,12 @@ export default function DeliveryStatusBadge({ status, size = 'sm' }) {
       variant: 'emerald',
       icon: CheckCircle2,
       dot: true,
+    },
+    cancelled: {
+      label: 'Cancelled',
+      variant: 'rose',
+      icon: Truck,
+      dot: false,
     },
   };
 

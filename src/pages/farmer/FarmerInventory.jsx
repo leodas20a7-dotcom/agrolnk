@@ -38,8 +38,10 @@ import {
 import {
   getFarmerInventory,
   getWarehouses,
-  getWarehouseNotifications
+  getWarehouseNotifications,
+  unlistProduceToWarehouse
 } from '../../utils/warehouses';
+import { toast } from '../../context/ToastContext';
 import { showGlobalLoader, hideGlobalLoader } from '../../context/LoadingContext';
 import { supabase } from '../../lib/supabase';
 
@@ -190,6 +192,18 @@ export default function FarmerInventory({ currentUser, onNavigate }) {
       onNavigate('farmer-my-auctions');
     } else {
       onNavigate('farmer-my-listings');
+    }
+  };
+
+  const handleUnlistToWarehouse = async (inv) => {
+    if (!window.confirm(`Un-list ${inv.lockedQuantity} ${inv.unit || 'kg'} of ${inv.commodity} from Marketplace back to warehouse receipt #${inv.receiptNumber}?`)) {
+      return;
+    }
+    try {
+      await unlistProduceToWarehouse(inv.id);
+      toast.success(`Unlocked ${inv.lockedQuantity} ${inv.unit || 'kg'} back to warehouse storage.`);
+    } catch (err) {
+      toast.error(err?.message || 'Unable to un-list produce right now.');
     }
   };
 
@@ -524,6 +538,7 @@ export default function FarmerInventory({ currentUser, onNavigate }) {
                         inventory={item}
                         onView={(inv) => setSelectedInventoryForDetail(inv)}
                         onList={(inv) => setSelectedInventoryForList(inv)}
+                        onUnlist={handleUnlistToWarehouse}
                         onPayRent={(inv) => setSelectedInventoryForRent(inv)}
                         onReviewQuote={(inv) => setSelectedInventoryForQuoteReview(inv)}
                         onRequestFinancing={() => onNavigate('farmer-financing')}
@@ -538,6 +553,7 @@ export default function FarmerInventory({ currentUser, onNavigate }) {
                         inventory={item}
                         onView={(inv) => setSelectedInventoryForDetail(inv)}
                         onList={(inv) => setSelectedInventoryForList(inv)}
+                        onUnlist={handleUnlistToWarehouse}
                         onPayRent={(inv) => setSelectedInventoryForRent(inv)}
                         onReviewQuote={(inv) => setSelectedInventoryForQuoteReview(inv)}
                         onRequestFinancing={() => onNavigate('farmer-financing')}

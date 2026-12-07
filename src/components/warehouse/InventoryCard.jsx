@@ -23,6 +23,7 @@ export default function InventoryCard({
   inventory,
   onView,
   onList,
+  onUnlist,
   onRequestFinancing,
   onPayRent,
   onReviewQuote,
@@ -273,8 +274,20 @@ export default function InventoryCard({
             Sell from Storage
           </Button>
         ) : isStored ? (
-          <div className="py-2 text-center text-xs font-medium text-[#566861] bg-[#F8FAF8] rounded-xl border border-[#E5EDE8]">
-            {inventory.status === 'listed' ? '100% Listed on Market' : 'In Safe Storage'}
+          <div className="space-y-1.5">
+            <div className="py-2 text-center text-xs font-medium text-[#566861] bg-[#F8FAF8] rounded-xl border border-[#E5EDE8]">
+              {inventory.status === 'listed' ? '100% Listed on Market' : 'In Safe Storage'}
+            </div>
+            {Number(inventory.lockedQuantity || 0) > 0 && onUnlist && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onUnlist(inventory)}
+                className="w-full justify-center text-xs font-bold py-1.5 border-amber-300 text-amber-800 hover:bg-amber-50 cursor-pointer"
+              >
+                Un-list Back to Warehouse
+              </Button>
+            )}
           </div>
         ) : (
           <div className="py-2 text-center text-xs font-medium text-[#566861] bg-[#F8FAF8] rounded-xl border border-[#E5EDE8]">

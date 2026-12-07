@@ -32,7 +32,13 @@ import { hasSpecificVariety } from '../../data/commodityTaxonomy';
 import { formatDualVolume } from '../../utils/pricingUnits';
 import { getCurrentUser } from '../../utils/auth';
 import { toast } from '../../context/ToastContext';
-import { depositOrderEscrow, completeBuyerOrderWithFreightPayment, updateOrderStatus } from '../../utils/orders';
+import {
+  depositOrderEscrow,
+  completeBuyerOrderWithFreightPayment,
+  updateOrderStatus,
+  cancelOrderWithWorkflow,
+  requestMidTransitReturn,
+} from '../../utils/orders';
 import { calculateOrderFinancials } from '../../utils/commission';
 import { initiateRazorpayRouteCheckout } from '../../utils/razorpayRouteClient';
 import { generateOrderSmartVAN, processSmartVanWebhookCredit, ESCROW_NODAL_ACCOUNT } from '../../utils/escrowApi';
@@ -53,6 +59,9 @@ export default function OrderSummary({
   const [isLoadingLinkedData, setIsLoadingLinkedData] = useState(true);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [isDepositing, setIsDepositing] = useState(false);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelReason, setCancelReason] = useState('Buyer requested cancellation');
+  const [isCancelling, setIsCancelling] = useState(false);
   const [rfqRemainingSec, setRfqRemainingSec] = useState(30 * 60);
   const [selectedPayMethod, setSelectedPayMethod] = useState(null);
   const [vanSession, setVanSession] = useState(null);
@@ -368,16 +377,54 @@ export default function OrderSummary({
     }
     try {
       setIsDepositing(true);
-      await updateOrderStatus(order.id || order.orderNumber, 'cancelled');
-      toast.success(`Order ${order.orderNumber} cancelled and lot returned to inventory.`);
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('agrolnk_order_updated', { detail: { id: order.id, orderNumber: order.orderNumber, status: 'cancelled' } }));
-        window.dispatchEvent(new CustomEvent('agrolnk_orders_updated'));
-      }
+      await cancelOrderWithWorkflow(order.id || order.orderNumber, {
+        reason: 'Quote request cancelled before payment',
+        cancelledBy: viewerRole || 'buyer',
+      });
+      toast.success(`Order ${order.orderNumber} cancelled, delivery aborted, and lot returned to inventory.`);
     } catch (err) {
       toast.error(err.message || 'Failed to cancel order request.');
     } finally {
       setIsDepositing(false);
+    }
+  };
+
+  const isInTransitOrPickedUp =
+    ['dispatched', 'in_transit'].includes(String(order.status || '').toLowerCase()) ||
+    ['picked_up', 'dispatched', 'in_transit', 'returning_to_origin'].includes(
+      String(existingDelivery?.status || '').toLowerCase()
+    );
+
+  const canShowMidWayCancelAction =
+    !['cancelled', 'completed', 'delivered'].includes(String(order.status || '').toLowerCase()) &&
+    !order.rtoRequested &&
+    !(isBuyer && isPendingEscrow);
+
+  const handleConfirmCancelOrRto = async () => {
+    try {
+      setIsCancelling(true);
+      if (isInTransitOrPickedUp) {
+        await requestMidTransitReturn(order.id || order.orderNumber, {
+          reason: cancelReason,
+          requestedBy: viewerRole || 'buyer',
+        });
+        toast.success(`Mid-transit return (RTO) requested for ${order.orderNumber}. Admin & Transporter notified.`);
+      } else {
+        const res = await cancelOrderWithWorkflow(order.id || order.orderNumber, {
+          reason: cancelReason,
+          cancelledBy: viewerRole || 'buyer',
+        });
+        toast.success(
+          res?.wasFunded
+            ? `Order ${order.orderNumber} cancelled. Escrow refund is queued for Admin UTR.`
+            : `Order ${order.orderNumber} cancelled and stock restored.`
+        );
+      }
+      setShowCancelModal(false);
+    } catch (err) {
+      toast.error(err.message || 'Unable to process cancellation request.');
+    } finally {
+      setIsCancelling(false);
     }
   };
 
@@ -1066,6 +1113,118 @@ export default function OrderSummary({
           >
             Apply Credit
           </Button>
+        </div>
+      )}
+
+      {/* 5. Cancelled / Refund UTR / Mid-Transit RTO Status Banner */}
+      {(order.status === 'cancelled' || order.rtoRequested) && (
+        <div className="p-3.5 rounded-2xl bg-rose-50/90 border border-rose-200 text-xs space-y-1.5 text-left">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="font-extrabold text-rose-900">
+              {order.status === 'cancelled'
+                ? `Order Cancelled${order.cancelledBy ? ` (by ${order.cancelledBy})` : ''}`
+                : order.rtoApprovedAt
+                ? 'Mid-Transit Return (RTO) Approved — Returning to Origin'
+                : 'Mid-Transit Return (RTO) Requested — Awaiting Admin Review'}
+            </span>
+            {order.escrowStatus === 'refund_pending' && (
+              <Badge variant="amber" size="xs">Escrow Refund Pending Admin UTR</Badge>
+            )}
+            {(order.escrowStatus === 'refunded' || order.escrowStatus === 'partial_refund') && (
+              <Badge variant="emerald" size="xs">
+                {order.escrowStatus === 'partial_refund' ? 'Partial Refund Settled' : 'Escrow Refunded'}
+              </Badge>
+            )}
+          </div>
+          {(order.cancellationReason || order.rtoReason) && (
+            <p className="text-rose-800">
+              Reason: <strong>{order.cancellationReason || order.rtoReason}</strong>
+            </p>
+          )}
+          {order.refundUtr && (
+            <p className="text-emerald-900 font-semibold">
+              Refund UTR: <span className="font-mono">{order.refundUtr}</span>
+              {order.refundAmount ? ` • ₹${Number(order.refundAmount).toLocaleString('en-IN')}` : ''}
+              {order.driverCompensationAmount > 0 ? ` (Driver Fee: ₹${Number(order.driverCompensationAmount).toLocaleString('en-IN')})` : ''}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* 6. Mid-Way Cancellation / Return Action */}
+      {canShowMidWayCancelAction && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-2xl bg-white border border-[#E5EDE8] gap-2.5 text-left text-xs">
+          <div>
+            <span className="font-bold text-[#14211D] block">
+              {isInTransitOrPickedUp ? 'Need to Abort Mid-Transit?' : 'Need to Cancel This Order?'}
+            </span>
+            <span className="text-[#566861]">
+              {isInTransitOrPickedUp
+                ? 'Pickup OTP is already verified. Request an Admin-mediated Return-to-Origin.'
+                : existingDelivery?.transporterId
+                ? 'Driver is already assigned — cancelling now will abort the trip and notify Admin.'
+                : 'Cancelling before pickup restores stock and queues any paid escrow for refund.'}
+            </span>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowCancelModal((prev) => !prev)}
+            className="text-xs font-bold py-1.5 px-3.5 border-rose-300 text-rose-700 hover:bg-rose-50 shrink-0 cursor-pointer whitespace-nowrap"
+          >
+            {isInTransitOrPickedUp ? 'Request Return (RTO)' : 'Cancel Order'}
+          </Button>
+        </div>
+      )}
+
+      {showCancelModal && (
+        <div className="p-4 rounded-2xl bg-rose-50/70 border border-rose-200 space-y-3 text-left text-xs">
+          <div className="font-bold text-rose-950">
+            {isInTransitOrPickedUp
+              ? `Request Mid-Transit Return for ${order.orderNumber}`
+              : `Confirm Cancellation for ${order.orderNumber}`}
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-[#566861] mb-1">
+              Select Reason
+            </label>
+            <select
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-[#CBD7D0] bg-white text-xs text-[#14211D]"
+            >
+              <option value="Buyer requested cancellation">Buyer requested cancellation</option>
+              <option value="Delivery / dispatch delay">Delivery / dispatch delay</option>
+              <option value="Price or quantity mismatch">Price or quantity mismatch</option>
+              <option value="Quality / grade concern">Quality / grade concern</option>
+              <option value="Driver / transport issue">Driver / transport issue</option>
+              <option value="Stock unavailable / damaged">Stock unavailable / damaged</option>
+            </select>
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isCancelling}
+              onClick={() => setShowCancelModal(false)}
+              className="text-xs py-1.5 px-3 cursor-pointer"
+            >
+              Keep Order
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={isCancelling}
+              onClick={handleConfirmCancelOrRto}
+              className="text-xs font-bold py-1.5 px-3.5 bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+            >
+              {isCancelling
+                ? 'Processing...'
+                : isInTransitOrPickedUp
+                ? 'Submit Return Request'
+                : 'Confirm Cancel Order'}
+            </Button>
+          </div>
         </div>
       )}
 

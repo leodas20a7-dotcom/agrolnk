@@ -180,7 +180,7 @@ export function useTransporterDesk(user) {
 
   const activeTrips = useMemo(() => (
     myDeliveries.filter((d) =>
-      d.status === 'assigned' || d.status === 'picked_up' || d.status === 'in_transit'
+      d.status === 'assigned' || d.status === 'picked_up' || d.status === 'in_transit' || d.status === 'returning_to_origin'
     )
   ), [myDeliveries]);
 

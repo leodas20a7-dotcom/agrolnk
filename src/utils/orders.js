@@ -94,6 +94,16 @@ function mapOrderFromDb(row) {
     paymentMode: row.payment_mode || 'direct',
     paymentMethod: row.payment_method || row.payment_mode || 'direct',
     disbursedAt: row.disbursed_at || null,
+    cancellationReason: row.cancellation_reason || null,
+    cancelledBy: row.cancelled_by || null,
+    cancelledAt: row.cancelled_at || null,
+    refundUtr: row.refund_utr || null,
+    refundAmount: row.refund_amount !== undefined && row.refund_amount !== null ? Number(row.refund_amount) : null,
+    refundedAt: row.refunded_at || null,
+    driverCompensationAmount: Number(row.driver_compensation_amount || 0),
+    rtoRequested: Boolean(row.rto_requested),
+    rtoReason: row.rto_reason || null,
+    rtoApprovedAt: row.rto_approved_at || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -838,6 +848,7 @@ export async function createOrder(orderData) {
                 phone: whPickup.phone || orderData.farmerPhone || '',
                 warehouseId: whPickup.warehouseId,
                 warehouseName: whPickup.warehouseName,
+                originReceiptNumber: receiptNum || null,
               }
             : {
                 state: localItem.state || '',
@@ -1500,6 +1511,7 @@ export async function depositOrderEscrow(orderId, paymentMetadata = {}) {
                   phone: whPickup.phone || '',
                   warehouseId: whPickup.warehouseId,
                   warehouseName: whPickup.warehouseName,
+                  originReceiptNumber: srcListing?.origin_receipt_number || null,
                 }
               : {
                   state: order.state || 'Madhya Pradesh',
@@ -1729,6 +1741,338 @@ export async function adminHoldOrDisputeOrderEscrow({
     return resolved;
   } catch (err) {
     console.error('Error in adminHoldOrDisputeOrderEscrow:', err);
+    throw err;
+  }
+}
+
+/**
+ * 3-Stage Mid-Way Order Cancellation Workflow:
+ * - Stage 1 (Before driver assigned & before Pickup OTP): Auto-cancel order + delivery, restore listing stock, set refund_pending if paid.
+ * - Stage 2 (Driver assigned / at gate, before Pickup OTP): Same + flags driver_assigned cancellation for optional Admin deadhead compensation.
+ * - Stage 3 (After Pickup OTP — dispatched / in_transit): Blocks direct cancel; caller must use requestMidTransitReturn.
+ */
+export async function cancelOrderWithWorkflow(orderId, { reason = '', cancelledBy = 'buyer' } = {}) {
+  try {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(orderId || ''));
+    const matchCol = isUuid ? 'id' : 'order_number';
+
+    const { data: order, error: fetchErr } = await supabase
+      .from('orders')
+      .select('*')
+      .eq(matchCol, orderId)
+      .maybeSingle();
+
+    if (fetchErr) throw fetchErr;
+    if (!order) throw new Error(`Order ${orderId} not found.`);
+
+    const currentStatus = String(order.status || '').toLowerCase();
+    if (['cancelled', 'completed', 'delivered'].includes(currentStatus)) {
+      throw new Error(`Order is already ${currentStatus}.`);
+    }
+
+    // Check linked delivery status
+    const { data: linkedDelivery } = await supabase
+      .from('deliveries')
+      .select('*')
+      .or(`order_id.eq.${order.id},order_number.eq.${order.order_number}`)
+      .neq('status', 'cancelled')
+      .maybeSingle();
+
+    const dlvStatus = String(linkedDelivery?.status || '').toLowerCase();
+    if (
+      ['dispatched', 'in_transit'].includes(currentStatus) ||
+      ['picked_up', 'dispatched', 'in_transit', 'delivered', 'completed', 'returning_to_origin'].includes(dlvStatus)
+    ) {
+      throw new Error('Produce has already been picked up / is in transit. Direct cancellation is blocked — please use "Request Mid-Transit Return (Admin)".');
+    }
+
+    const wasFunded = ['funded', 'escrow_secured', 'escrow_locked', 'locked', 'held', 'disputed'].includes(
+      String(order.escrow_status || '').toLowerCase()
+    );
+    const driverWasAssigned = Boolean(
+      linkedDelivery && (linkedDelivery.transporter_id || ['assigned', 'price_offered'].includes(dlvStatus))
+    );
+
+    const nowIso = new Date().toISOString();
+    const nextEscrowStatus = wasFunded ? 'refund_pending' : order.escrow_status || 'pending';
+    const fullUpdate = {
+      status: 'cancelled',
+      escrow_status: nextEscrowStatus,
+      cancellation_reason: reason || `Cancelled by ${cancelledBy}`,
+      cancelled_by: cancelledBy,
+      cancelled_at: nowIso,
+      refund_amount: wasFunded ? Number(order.grand_total_amount || order.total_amount || 0) : null,
+      updated_at: nowIso,
+    };
+
+    let updatedOrder = null;
+    const { data: updData, error: updErr } = await supabase
+      .from('orders')
+      .update(fullUpdate)
+      .eq('id', order.id)
+      .select()
+      .maybeSingle();
+
+    if (updErr) {
+      // Fallback if optional columns or refund_pending constraint not migrated yet
+      const { data: fallbackData, error: fallbackErr } = await supabase
+        .from('orders')
+        .update({
+          status: 'cancelled',
+          escrow_status: wasFunded ? 'refunded' : order.escrow_status || 'pending',
+          updated_at: nowIso,
+        })
+        .eq('id', order.id)
+        .select()
+        .maybeSingle();
+      if (fallbackErr) throw fallbackErr;
+      updatedOrder = fallbackData;
+    } else {
+      updatedOrder = updData;
+    }
+
+    // Auto-cancel linked delivery so transporters stop seeing it
+    if (linkedDelivery?.id) {
+      const dlvUpdate = {
+        status: 'cancelled',
+        cancellation_reason: reason || `Order cancelled by ${cancelledBy}`,
+        cancelled_after_driver_assigned: driverWasAssigned,
+        updated_at: nowIso,
+      };
+      const { error: dlvErr } = await supabase
+        .from('deliveries')
+        .update(dlvUpdate)
+        .eq('id', linkedDelivery.id);
+      if (dlvErr) {
+        await supabase
+          .from('deliveries')
+          .update({ status: 'cancelled', updated_at: nowIso })
+          .eq('id', linkedDelivery.id);
+      }
+    }
+
+    // Restore listing stock
+    if (order.listing_id && Number(order.quantity) > 0) {
+      try {
+        const { data: listingData } = await supabase
+          .from('listings')
+          .select('id, quantity, unit, origin_warehouse_id')
+          .eq('id', order.listing_id)
+          .maybeSingle();
+        if (listingData) {
+          const listingUnit = listingData.unit || order.unit || 'kg';
+          const restoreQty = convertVolume(order.quantity, order.unit || listingUnit, listingUnit);
+          const restoredStock = Math.round((Number(listingData.quantity || 0) + restoreQty) * 10000) / 10000;
+          await supabase
+            .from('listings')
+            .update({ quantity: restoredStock, status: 'active', updated_at: nowIso })
+            .eq('id', listingData.id);
+        }
+      } catch (restErr) {
+        console.warn('Listing restoration notice:', restErr);
+      }
+    }
+
+    // Notify stakeholders
+    const notifyTargets = [order.farmer_id, order.buyer_id, linkedDelivery?.transporter_id].filter(Boolean);
+    for (const uid of new Set(notifyTargets)) {
+      sendNotification(uid, {
+        title: `Order #${order.order_number} Cancelled`,
+        message: `${order.commodity} (${order.quantity} ${order.unit}) cancelled by ${cancelledBy}.${reason ? ` Reason: ${reason}` : ''}${driverWasAssigned ? ' Driver assignment aborted.' : ''}`,
+        type: 'order_cancelled',
+        link: uid === linkedDelivery?.transporter_id ? '/transporter/loads' : uid === order.farmer_id ? '/farmer/orders' : '/buyer/orders',
+      }).catch(() => {});
+    }
+
+    invalidateCache('orders:', 'deliveries:', 'listings:', 'admin:');
+    const mapped = mapOrderFromDb(updatedOrder || { ...order, ...fullUpdate });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('agrolnk_order_updated', { detail: mapped }));
+      window.dispatchEvent(new CustomEvent('agrolnk_orders_updated', { detail: mapped }));
+      window.dispatchEvent(new Event('storage'));
+    }
+    return {
+      order: mapped,
+      wasFunded,
+      driverWasAssigned,
+      deliveryCancelled: Boolean(linkedDelivery?.id),
+    };
+  } catch (err) {
+    console.error('cancelOrderWithWorkflow error:', err);
+    throw err;
+  }
+}
+
+/**
+ * Stage 3: Request Mid-Transit Return-to-Origin (RTO) when Pickup OTP is already verified
+ */
+export async function requestMidTransitReturn(orderId, { reason = '', requestedBy = 'buyer' } = {}) {
+  try {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(orderId || ''));
+    const matchCol = isUuid ? 'id' : 'order_number';
+    const { data: order, error: fetchErr } = await supabase
+      .from('orders')
+      .select('*')
+      .eq(matchCol, orderId)
+      .maybeSingle();
+
+    if (fetchErr) throw fetchErr;
+    if (!order) throw new Error('Order not found.');
+
+    const nowIso = new Date().toISOString();
+    const { data, error } = await supabase
+      .from('orders')
+      .update({
+        rto_requested: true,
+        rto_reason: reason || `Mid-transit return requested by ${requestedBy}`,
+        escrow_status: 'disputed',
+        updated_at: nowIso,
+      })
+      .eq('id', order.id)
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      const { data: fb, error: fbErr } = await supabase
+        .from('orders')
+        .update({ escrow_status: 'disputed', admin_call_notes: reason || 'Mid-transit return requested', updated_at: nowIso })
+        .eq('id', order.id)
+        .select()
+        .maybeSingle();
+      if (fbErr) throw fbErr;
+      return mapOrderFromDb(fb);
+    }
+
+    invalidateCache('orders:', 'admin:');
+    const mapped = mapOrderFromDb(data);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('agrolnk_order_updated', { detail: mapped }));
+    }
+    return mapped;
+  } catch (err) {
+    console.error('requestMidTransitReturn error:', err);
+    throw err;
+  }
+}
+
+/**
+ * Admin approves Return-to-Origin (RTO) on a mid-transit shipment
+ */
+export async function approveMidTransitReturnByAdmin(orderId, { driverCompensationAmount = 0, adminName = 'AgrowLink Admin' } = {}) {
+  try {
+    const { data: order, error: fetchErr } = await supabase
+      .from('orders')
+      .select('*')
+      .or(`id.eq.${orderId},order_number.eq.${orderId}`)
+      .maybeSingle();
+    if (fetchErr || !order) throw fetchErr || new Error('Order not found.');
+
+    const nowIso = new Date().toISOString();
+    const { data: updOrder, error: updErr } = await supabase
+      .from('orders')
+      .update({
+        rto_approved_at: nowIso,
+        driver_compensation_amount: Number(driverCompensationAmount || 0),
+        admin_verified_by: adminName,
+        updated_at: nowIso,
+      })
+      .eq('id', order.id)
+      .select()
+      .maybeSingle();
+    if (updErr) throw updErr;
+
+    await supabase
+      .from('deliveries')
+      .update({
+        status: 'returning_to_origin',
+        driver_compensation_amount: Number(driverCompensationAmount || 0),
+        updated_at: nowIso,
+      })
+      .or(`order_id.eq.${order.id},order_number.eq.${order.order_number}`)
+      .neq('status', 'cancelled');
+
+    invalidateCache('orders:', 'deliveries:', 'admin:');
+    const mapped = mapOrderFromDb(updOrder);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('agrolnk_order_updated', { detail: mapped }));
+    }
+    return mapped;
+  } catch (err) {
+    console.error('approveMidTransitReturnByAdmin error:', err);
+    throw err;
+  }
+}
+
+/**
+ * Admin marks a cancelled/returned order as Refunded with Refund UTR & optional Transporter Compensation
+ */
+export async function markOrderRefundedByAdmin(orderId, { refundUtr, refundAmount, driverCompensationAmount = 0, adminName = 'AgrowLink Admin' } = {}) {
+  try {
+    if (!refundUtr || !String(refundUtr).trim()) {
+      throw new Error('Please enter a valid Refund Bank UTR / Reference.');
+    }
+    const { data: order, error: fetchErr } = await supabase
+      .from('orders')
+      .select('*')
+      .or(`id.eq.${orderId},order_number.eq.${orderId}`)
+      .maybeSingle();
+    if (fetchErr || !order) throw fetchErr || new Error('Order not found.');
+
+    const nowIso = new Date().toISOString();
+    const comp = Number(driverCompensationAmount || 0);
+    const nextEscrow = comp > 0 ? 'partial_refund' : 'refunded';
+
+    const { data, error } = await supabase
+      .from('orders')
+      .update({
+        status: 'cancelled',
+        escrow_status: nextEscrow,
+        refund_utr: String(refundUtr).trim(),
+        refund_amount: Number(refundAmount ?? order.refund_amount ?? order.grand_total_amount ?? order.total_amount ?? 0),
+        driver_compensation_amount: comp,
+        refunded_at: nowIso,
+        admin_verified_by: adminName,
+        updated_at: nowIso,
+      })
+      .eq('id', order.id)
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      const { data: fb, error: fbErr } = await supabase
+        .from('orders')
+        .update({
+          status: 'cancelled',
+          escrow_status: 'refunded',
+          admin_verified_by: adminName,
+          admin_call_notes: `Refund UTR: ${String(refundUtr).trim()}${comp > 0 ? ` | Driver Comp: ₹${comp}` : ''}`,
+          updated_at: nowIso,
+        })
+        .eq('id', order.id)
+        .select()
+        .maybeSingle();
+      if (fbErr) throw fbErr;
+      return mapOrderFromDb(fb);
+    }
+
+    if (order.buyer_id) {
+      sendNotification(order.buyer_id, {
+        title: `Refund Processed for Order #${order.order_number}`,
+        message: `₹${Number(refundAmount ?? order.total_amount).toLocaleString('en-IN')} refunded (UTR: ${String(refundUtr).trim()}).`,
+        type: 'escrow_refunded',
+        link: '/buyer/orders',
+      }).catch(() => {});
+    }
+
+    invalidateCache('orders:', 'deliveries:', 'admin:');
+    const mapped = mapOrderFromDb(data);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('agrolnk_order_updated', { detail: mapped }));
+      window.dispatchEvent(new CustomEvent('agrolnk_orders_updated', { detail: mapped }));
+    }
+    return mapped;
+  } catch (err) {
+    console.error('markOrderRefundedByAdmin error:', err);
     throw err;
   }
 }

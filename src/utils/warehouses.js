@@ -916,6 +916,152 @@ export async function dispatchProduceFromWarehouse(receiptId, dispatchData = {})
 }
 
 /**
+ * Un-list produce from Marketplace back to Warehouse Receipt (unlocks locked_quantity -> available_quantity)
+ */
+export async function unlistProduceToWarehouse(receiptId) {
+  if (!receiptId) throw new Error('Receipt ID is required.');
+  try {
+    const { data: receipt, error: fetchErr } = await supabase
+      .from('warehouse_receipts')
+      .select('*')
+      .eq('id', receiptId)
+      .maybeSingle();
+
+    if (fetchErr || !receipt) {
+      throw new Error(fetchErr?.message || 'Warehouse receipt not found.');
+    }
+
+    const lockedQty = Number(receipt.locked_quantity || 0);
+    if (lockedQty <= 0) {
+      throw new Error('No listed/locked stock remaining on this receipt to un-list.');
+    }
+
+    // Safety check: block un-listing if an active non-cancelled paid order exists for this receipt
+    if (receipt.receipt_number) {
+      const { data: linkedListings } = await supabase
+        .from('listings')
+        .select('id')
+        .eq('origin_receipt_number', receipt.receipt_number)
+        .neq('status', 'cancelled');
+
+      const listingIds = (linkedListings || []).map((l) => l.id).filter(Boolean);
+      if (listingIds.length > 0) {
+        const { data: activeOrders } = await supabase
+          .from('orders')
+          .select('id, order_number, status')
+          .in('listing_id', listingIds)
+          .not('status', 'in', '("cancelled","completed")');
+
+        if (activeOrders && activeOrders.length > 0) {
+          throw new Error(
+            `Cannot un-list while order #${activeOrders[0].order_number || activeOrders[0].id} is active (${activeOrders[0].status}). Cancel or complete that order first.`
+          );
+        }
+
+        await supabase
+          .from('listings')
+          .update({ quantity: 0, status: 'cancelled', updated_at: new Date().toISOString() })
+          .in('id', listingIds);
+      }
+    }
+
+    const restoredAvail = Math.round((Number(receipt.available_quantity || 0) + lockedQty) * 10000) / 10000;
+    const { data: updated, error: updateErr } = await supabase
+      .from('warehouse_receipts')
+      .update({
+        available_quantity: restoredAvail,
+        locked_quantity: 0,
+        status: 'stored',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', receiptId)
+      .select()
+      .single();
+
+    if (updateErr) throw updateErr;
+
+    invalidateCache('warehouses:', 'listings:', 'notifications:');
+    try {
+      window.dispatchEvent(new CustomEvent('agrolnk_warehouse_receipt_stored', { detail: mapReceiptFromDb(updated) }));
+      window.dispatchEvent(new CustomEvent('agrolnk_listings_updated'));
+      window.dispatchEvent(new Event('storage'));
+    } catch {}
+
+    return mapReceiptFromDb(updated);
+  } catch (err) {
+    console.error('unlistProduceToWarehouse error:', err);
+    throw err;
+  }
+}
+
+/**
+ * Warehouse confirms Return-to-Origin (RTO) Gate-In for a mid-transit cancelled shipment
+ */
+export async function confirmWarehouseReturnGateIn(deliveryId, receiptNumber = null) {
+  if (!deliveryId) throw new Error('Delivery ID is required.');
+  try {
+    const nowIso = new Date().toISOString();
+    const { data: dlv, error: dlvErr } = await supabase
+      .from('deliveries')
+      .select('*')
+      .eq('id', deliveryId)
+      .maybeSingle();
+
+    if (dlvErr || !dlv) throw dlvErr || new Error('Delivery record not found.');
+
+    // Complete the return delivery
+    await supabase
+      .from('deliveries')
+      .update({
+        status: 'completed',
+        notes: `${dlv.notes ? `${dlv.notes} | ` : ''}Returned to warehouse gate at ${nowIso}`,
+        updated_at: nowIso,
+      })
+      .eq('id', dlv.id);
+
+    // Restore stock on the originating warehouse receipt if present
+    const targetReceiptNo = receiptNumber || dlv.pickup_location?.originReceiptNumber || null;
+    let updatedReceipt = null;
+    if (targetReceiptNo) {
+      const { data: rec } = await supabase
+        .from('warehouse_receipts')
+        .select('*')
+        .eq('receipt_number', targetReceiptNo)
+        .maybeSingle();
+
+      if (rec) {
+        const returnedQty = Number(dlv.quantity || 0);
+        const nextAvail = Math.round((Number(rec.available_quantity || 0) + returnedQty) * 10000) / 10000;
+        const nextLocked = Math.max(0, Math.round((Number(rec.locked_quantity || 0) - returnedQty) * 10000) / 10000);
+        const { data: recUpd } = await supabase
+          .from('warehouse_receipts')
+          .update({
+            available_quantity: nextAvail,
+            locked_quantity: nextLocked,
+            status: 'stored',
+            updated_at: nowIso,
+          })
+          .eq('id', rec.id)
+          .select()
+          .maybeSingle();
+        if (recUpd) updatedReceipt = mapReceiptFromDb(recUpd);
+      }
+    }
+
+    invalidateCache('warehouses:', 'deliveries:', 'orders:', 'notifications:');
+    try {
+      window.dispatchEvent(new CustomEvent('agrolnk_warehouse_receipt_stored', { detail: updatedReceipt }));
+      window.dispatchEvent(new Event('storage'));
+    } catch {}
+
+    return { deliveryId: dlv.id, receipt: updatedReceipt };
+  } catch (err) {
+    console.error('confirmWarehouseReturnGateIn error:', err);
+    throw err;
+  }
+}
+
+/**
  * Settle warehouse storage rental dues (Direct Database Operation)
  */
 export async function payStorageRent(receiptId, paymentDetails = {}) {

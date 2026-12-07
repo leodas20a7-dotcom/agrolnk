@@ -10,6 +10,7 @@ export default function InventoryRow({
   inventory,
   onView,
   onList,
+  onUnlist,
   onRequestFinancing,
   onPayRent,
   onReviewQuote,
@@ -227,6 +228,17 @@ export default function InventoryRow({
             List Produce
           </Button>
         ) : null}
+
+        {!isPledged && isStored && Number(inventory.lockedQuantity || 0) > 0 && onUnlist && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onUnlist(inventory)}
+            className="text-xs font-bold py-1.5 px-3 border-amber-300 text-amber-800 hover:bg-amber-50 cursor-pointer"
+          >
+            Un-list
+          </Button>
+        )}
 
         {hasStorageRentPaid(inventory) && (
           <ReceiptDownloadButton

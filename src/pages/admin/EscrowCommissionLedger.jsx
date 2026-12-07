@@ -20,7 +20,12 @@ import {
   Warehouse,
   ChevronDown
 } from 'lucide-react';
-import { getOrders, verifyAndLockEscrowDeposit } from '../../utils/orders';
+import {
+  getOrders,
+  verifyAndLockEscrowDeposit,
+  markOrderRefundedByAdmin,
+  approveMidTransitReturnByAdmin
+} from '../../utils/orders';
 import { getDeliveries, verifyFreightBankDeposit, adminReleaseFreightEscrow } from '../../utils/deliveries';
 import { getWarehouseReceipts } from '../../utils/warehouses';
 import { getFinancingRequests } from '../../utils/financing';
@@ -53,6 +58,10 @@ export default function EscrowCommissionLedger({ currentUser, onNavigate }) {
   const [confirmingDepositOrder, setConfirmingDepositOrder] = useState(null);
   const [confirmingFreightDelivery, setConfirmingFreightDelivery] = useState(null);
   const [releasingFreightDelivery, setReleasingFreightDelivery] = useState(null);
+  const [refundingOrder, setRefundingOrder] = useState(null);
+  const [refundUtrInput, setRefundUtrInput] = useState('');
+  const [driverCompInput, setDriverCompInput] = useState('0');
+  const [isProcessingRefund, setIsProcessingRefund] = useState(false);
   const [isVerifyingDeposit, setIsVerifyingDeposit] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 8;
@@ -182,7 +191,16 @@ export default function EscrowCommissionLedger({ currentUser, onNavigate }) {
       };
     });
 
-  const activeOrders = safeOrders.filter((ord) => ord.status !== 'cancelled' && ord.status !== 'deleted');
+  const activeOrders = safeOrders.filter((ord) => {
+    if (ord.status === 'deleted') return false;
+    if (ord.status === 'cancelled') {
+      return (
+        ['refund_pending', 'refunded', 'partial_refund'].includes(ord.escrowStatus) ||
+        Boolean(ord.rtoRequested)
+      );
+    }
+    return true;
+  });
 
   // Deduplicate unquoted duplicate RFQs for the same lot & buyer in Admin ledger
   const seenRfqLots = new Set();
@@ -215,10 +233,20 @@ export default function EscrowCommissionLedger({ currentUser, onNavigate }) {
         ord.status === 'pending' ||
         ord.status === 'payment_verification_pending');
 
+    const isRefundPending = ord.status === 'cancelled' && ord.escrowStatus === 'refund_pending';
+    const isRefunded = ord.status === 'cancelled' && ['refunded', 'partial_refund'].includes(ord.escrowStatus);
+    const isRtoRequested = Boolean(ord.rtoRequested) && !isRefunded && ord.status !== 'cancelled';
+
     return {
       ...ord,
       ...fin,
-      escrowState: isSettled
+      escrowState: isRefundPending
+        ? 'refund_pending'
+        : isRefunded
+        ? 'refunded'
+        : isRtoRequested
+        ? 'rto_requested'
+        : isSettled
         ? 'released'
         : isAwaitingRfq
         ? 'awaiting_rfq'
@@ -272,7 +300,10 @@ export default function EscrowCommissionLedger({ currentUser, onNavigate }) {
     }
 
     const stateKey = activeLedgerTab === 'orders' ? item.escrowState : item.freightState;
-    const matchesStatus = statusFilter === 'all' || stateKey === statusFilter;
+    const matchesStatus =
+      statusFilter === 'all' ||
+      (statusFilter === 'refund_pending' && (stateKey === 'refund_pending' || stateKey === 'rto_requested' || stateKey === 'refunded')) ||
+      stateKey === statusFilter;
 
     const query = searchQuery.toLowerCase();
     if (activeLedgerTab === 'orders') {
@@ -623,6 +654,14 @@ export default function EscrowCommissionLedger({ currentUser, onNavigate }) {
                     ? 'Disbursed Directly'
                     : 'Settled (Released)',
               },
+              ...(activeLedgerTab === 'orders'
+                ? [
+                    {
+                      id: 'refund_pending',
+                      label: `Refunds & RTO (${ledgerItems.filter((i) => ['refund_pending', 'rto_requested', 'refunded'].includes(i.escrowState)).length})`,
+                    },
+                  ]
+                : []),
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -690,6 +729,14 @@ export default function EscrowCommissionLedger({ currentUser, onNavigate }) {
                         ? 'Disbursed'
                         : 'Settled',
                   },
+                  ...(activeLedgerTab === 'orders'
+                    ? [
+                        {
+                          id: 'refund_pending',
+                          label: `Refunds/RTO (${ledgerItems.filter((i) => ['refund_pending', 'rto_requested', 'refunded'].includes(i.escrowState)).length})`,
+                        },
+                      ]
+                    : []),
                 ].map((opt) => (
                   <option key={opt.id} value={opt.id} className="text-[#14211D] bg-white">
                     {opt.label}
@@ -773,7 +820,19 @@ export default function EscrowCommissionLedger({ currentUser, onNavigate }) {
                             </td>
 
                             <td className="py-3.5 px-4">
-                              {item.escrowState === 'awaiting_rfq' ? (
+                              {item.escrowState === 'refund_pending' ? (
+                                <Badge variant="amber" size="sm" dot={true}>
+                                  Refund Pending
+                                </Badge>
+                              ) : item.escrowState === 'refunded' ? (
+                                <Badge variant="emerald" size="sm">
+                                  {item.escrowStatus === 'partial_refund' ? 'Partial Refund' : 'Refunded'}
+                                </Badge>
+                              ) : item.escrowState === 'rto_requested' ? (
+                                <Badge variant="amber" size="sm" dot={true}>
+                                  {item.rtoApprovedAt ? 'RTO Approved' : 'RTO Requested'}
+                                </Badge>
+                              ) : item.escrowState === 'awaiting_rfq' ? (
                                 <Badge variant="amber" size="sm" dot={true}>
                                   {item.status === 'freight_quoted' ? 'Freight Quoted (Unpaid)' : 'Awaiting 30m Freight Quote'}
                                 </Badge>
@@ -800,7 +859,56 @@ export default function EscrowCommissionLedger({ currentUser, onNavigate }) {
                             </td>
 
                             <td className="py-3.5 px-4 text-center">
-                              {item.escrowState === 'awaiting_rfq' ? (
+                              {item.escrowState === 'refund_pending' ? (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() => {
+                                    setRefundingOrder(item);
+                                    setRefundUtrInput('');
+                                    setDriverCompInput(String(item.driverCompensationAmount || 0));
+                                  }}
+                                  className="text-xs font-bold py-1.5 px-3 bg-rose-600 hover:bg-rose-700 text-white cursor-pointer shadow-xs"
+                                >
+                                  Process Refund
+                                </Button>
+                              ) : item.escrowState === 'refunded' ? (
+                                <div className="text-[11px] font-semibold text-[#566861]">
+                                  <span className="text-emerald-700 font-bold block">Refunded</span>
+                                  {item.refundUtr && <span className="font-mono text-[10px]">UTR: {item.refundUtr}</span>}
+                                </div>
+                              ) : item.escrowState === 'rto_requested' ? (
+                                <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                                  {!item.rtoApprovedAt && (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={async () => {
+                                        await approveMidTransitReturnByAdmin(item.id, {
+                                          driverCompensationAmount: Number(item.driverCompensationAmount || 0),
+                                          adminName: user?.name || 'AgrowLink Admin',
+                                        });
+                                        loadData();
+                                      }}
+                                      className="text-[11px] font-bold py-1 px-2.5 border-amber-400 text-amber-800 hover:bg-amber-50 cursor-pointer"
+                                    >
+                                      Approve RTO
+                                    </Button>
+                                  )}
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    onClick={() => {
+                                      setRefundingOrder(item);
+                                      setRefundUtrInput('');
+                                      setDriverCompInput(String(item.driverCompensationAmount || 0));
+                                    }}
+                                    className="text-[11px] font-bold py-1 px-2.5 bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+                                  >
+                                    Settle Refund
+                                  </Button>
+                                </div>
+                              ) : item.escrowState === 'awaiting_rfq' ? (
                                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800">
                                   <Clock className="w-3.5 h-3.5" /> Awaiting Buyer Checkout
                                 </span>
@@ -1635,6 +1743,100 @@ export default function EscrowCommissionLedger({ currentUser, onNavigate }) {
                 >
                   <CheckCircle2 className="w-4 h-4 text-emerald-300" />
                   <span>{isVerifyingDeposit ? 'Confirming...' : 'Yes, Credit Verified — Lock Escrow'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Admin Process Refund & Driver Compensation Modal */}
+        {refundingOrder && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
+            <div className="bg-white rounded-3xl p-6 max-w-md w-full border border-rose-200 shadow-xl space-y-4 text-left">
+              <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+                <span className="text-sm font-bold text-[#0B3326]">
+                  Process Buyer Refund — #{refundingOrder.orderNumber}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRefundingOrder(null)}
+                  className="p-1 rounded-xl text-gray-400 hover:text-gray-700 cursor-pointer text-xs font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="p-3 rounded-2xl bg-[#F8FAF8] border border-[#E5EDE8] text-xs space-y-1">
+                <div><strong>Buyer:</strong> {refundingOrder.buyerName}</div>
+                <div><strong>Commodity:</strong> {refundingOrder.commodity} ({refundingOrder.quantity} {refundingOrder.unit})</div>
+                <div><strong>Escrow Deposited:</strong> {formatINR(refundingOrder.grandTotalAmount || refundingOrder.totalAmount)}</div>
+                {refundingOrder.cancellationReason && (
+                  <div><strong>Reason:</strong> {refundingOrder.cancellationReason}</div>
+                )}
+              </div>
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="block font-semibold text-[#566861] mb-1">
+                    Driver Waiting / Return Compensation (₹, optional)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={driverCompInput}
+                    onChange={(e) => setDriverCompInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#CBD7D0] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-[#566861] mb-1">
+                    Buyer Refund Bank UTR / Reference *
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. UTR9876543210"
+                    value={refundUtrInput}
+                    onChange={(e) => setRefundUtrInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#CBD7D0] text-xs font-mono"
+                  />
+                </div>
+                <div className="text-[11px] font-semibold text-emerald-800">
+                  Net Buyer Refund: {formatINR(Math.max(0, Number(refundingOrder.grandTotalAmount || refundingOrder.totalAmount || 0) - Number(driverCompInput || 0)))}
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRefundingOrder(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:text-gray-900 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isProcessingRefund || !refundUtrInput.trim()}
+                  onClick={async () => {
+                    setIsProcessingRefund(true);
+                    try {
+                      const netRefund = Math.max(
+                        0,
+                        Number(refundingOrder.grandTotalAmount || refundingOrder.totalAmount || 0) - Number(driverCompInput || 0)
+                      );
+                      await markOrderRefundedByAdmin(refundingOrder.id, {
+                        refundUtr: refundUtrInput.trim(),
+                        refundAmount: netRefund,
+                        driverCompensationAmount: Number(driverCompInput || 0),
+                        adminName: user?.name || 'AgrowLink Admin',
+                      });
+                      setRefundingOrder(null);
+                      loadData();
+                    } catch (e) {
+                      console.error('Refund error:', e);
+                    } finally {
+                      setIsProcessingRefund(false);
+                    }
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isProcessingRefund ? 'Saving...' : 'Confirm Refund UTR'}
                 </button>
               </div>
             </div>

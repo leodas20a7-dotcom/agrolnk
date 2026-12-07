@@ -65,6 +65,7 @@ import {
   calculateMonthlyRentDeadline,
   calculateStorageRentalDues,
   recordWarehouseRentPayment,
+  confirmWarehouseReturnGateIn,
 } from '../../utils/warehouses';
 import { getResolvedUserKycStatus, fetchCurrentProfile, getCurrentUser } from '../../utils/auth';
 import { getBuyerDeliveries, getDeliverySecretPins } from '../../utils/deliveries';
@@ -1220,6 +1221,56 @@ export default function WarehouseDashboard({ currentUser, onNavigate, pageMode =
                           </Card>
                         );
                       })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Mid-Transit Return-to-Origin (RTO) Gate-In */}
+              {(() => {
+                const rtoDeliveries = (Array.isArray(deliveries) ? deliveries : []).filter(
+                  (d) => d.status === 'returning_to_origin' &&
+                    (!selectedFacilityId || selectedFacilityId === 'all' || d.pickupLocation?.warehouseId === selectedFacilityId)
+                );
+                if (rtoDeliveries.length === 0) return null;
+                return (
+                  <div className="space-y-3 pt-4 border-t border-rose-200 mt-4">
+                    <h3 className="text-sm font-bold text-rose-900 flex items-center gap-2">
+                      <RotateCcw className="w-4 h-4 text-rose-600" />
+                      Mid-Transit Return-to-Origin (RTO) Shipments ({rtoDeliveries.length})
+                    </h3>
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      {rtoDeliveries.map((deliv) => (
+                        <Card key={deliv.id} className="p-4 border border-rose-200 bg-rose-50/40 space-y-3 text-left">
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <span className="text-xs font-bold text-rose-900">{deliv.deliveryNumber} • RTO Approved</span>
+                              <h4 className="text-sm font-bold text-[#0B3326] mt-0.5">
+                                {deliv.commodity} • {deliv.quantity} {deliv.unit || 'kg'}
+                              </h4>
+                              <span className="text-xs text-[#566861]">
+                                Carrier: <strong>{deliv.transporterName || 'Assigned Transporter'}</strong> • Ref: {deliv.orderNumber}
+                              </span>
+                            </div>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={async () => {
+                                if (!window.confirm(`Confirm physical return gate-in for ${deliv.commodity} (${deliv.quantity} ${deliv.unit || 'kg'})?`)) return;
+                                try {
+                                  await confirmWarehouseReturnGateIn(deliv.id, deliv.pickupLocation?.originReceiptNumber || null);
+                                  await loadWarehouseData();
+                                } catch (err) {
+                                  alert(err?.message || 'Unable to confirm return gate-in.');
+                                }
+                              }}
+                              className="text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white shrink-0 cursor-pointer"
+                            >
+                              Confirm Return Gate-In
+                            </Button>
+                          </div>
+                        </Card>
+                      ))}
                     </div>
                   </div>
                 );
