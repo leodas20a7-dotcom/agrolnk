@@ -372,6 +372,11 @@ export default function OrderModal({ listing, isOpen, onClose, onConfirm, curren
         status: 'awaiting_freight_quote',
         state: listing.state,
         district: listing.district,
+        village: listing.village || '',
+        pickupAddress: listing.village || '',
+        landmark: listing.landmark || '',
+        originWarehouseId: listing.originWarehouseId || null,
+        originReceiptNumber: listing.originReceiptNumber || null,
       });
 
       if (!created?.atomicDeducted) {
@@ -651,6 +656,11 @@ export default function OrderModal({ listing, isOpen, onClose, onConfirm, curren
         deliveryLocation: deliveryLocationPayload,
         state: listing.state,
         district: listing.district,
+        village: listing.village || '',
+        pickupAddress: listing.village || '',
+        landmark: listing.landmark || '',
+        originWarehouseId: listing.originWarehouseId || null,
+        originReceiptNumber: listing.originReceiptNumber || null,
       };
 
       setIsSubmitting(false);

@@ -499,7 +499,7 @@ export async function createListing(listingData) {
       images: imagesArray,
       status: 'active',
       origin_warehouse_id: listingData.originWarehouseId || null,
-      origin_receipt_number: listingData.origin_receipt_number || null,
+      origin_receipt_number: listingData.originReceiptNumber || listingData.origin_receipt_number || null,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };

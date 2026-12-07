@@ -8,6 +8,7 @@ import { getCurrentUser } from './auth';
 import { convertVolume, normalizeUnitName } from './pricingUnits';
 import { calculateFreightFinancials } from './commission';
 import { deductListingQuantity } from './listings';
+import { resolveWarehousePickupLocation } from './warehouses';
 import { cachedFetch, invalidateCache } from './requestCache';
 
 function mapOrderFromDb(row) {
@@ -794,6 +795,23 @@ export async function createOrder(orderData) {
     if (isFreightRfq) {
       // Automatically create 30-Minute Competitive Freight RFQ in public.deliveries
       try {
+        let warehouseId = orderData.originWarehouseId || null;
+        let receiptNum = orderData.originReceiptNumber || null;
+        if (!warehouseId && orderData.listingId) {
+          const { data: srcListing } = await supabase
+            .from('listings')
+            .select('origin_warehouse_id, origin_receipt_number')
+            .eq('id', orderData.listingId)
+            .maybeSingle();
+          if (srcListing?.origin_warehouse_id) {
+            warehouseId = srcListing.origin_warehouse_id;
+            receiptNum = receiptNum || srcListing.origin_receipt_number || null;
+          }
+        }
+        const whPickup = warehouseId
+          ? await resolveWarehousePickupLocation(warehouseId, receiptNum)
+          : null;
+
         const createdDel = await createDelivery({
           orderId: dbOrderId,
           orderNumber: orderNumber,
@@ -810,17 +828,28 @@ export async function createOrder(orderData) {
           quantity: localItem.quantity,
           unit: localItem.unit,
           totalAmount: localItem.totalAmount,
-          pickupLocation: {
-            state: localItem.state || '',
-            district: localItem.district || '',
-            address:
-              orderData.pickupAddress ||
-              [orderData.village || localItem.village, localItem.district, localItem.state].filter(Boolean).join(', ') ||
-              `${localItem.district || ''}, ${localItem.state || ''}`,
-            landmark: orderData.landmark || localItem.landmark || '',
-            contactName: localItem.farmerName || 'Verified Producer',
-            phone: orderData.farmerPhone || '',
-          },
+          pickupLocation: whPickup
+            ? {
+                state: whPickup.state || localItem.state || '',
+                district: whPickup.district || localItem.district || '',
+                address: whPickup.address,
+                landmark: whPickup.landmark,
+                contactName: whPickup.contactName,
+                phone: whPickup.phone || orderData.farmerPhone || '',
+                warehouseId: whPickup.warehouseId,
+                warehouseName: whPickup.warehouseName,
+              }
+            : {
+                state: localItem.state || '',
+                district: localItem.district || '',
+                address:
+                  orderData.pickupAddress ||
+                  [orderData.village || localItem.village, localItem.district, localItem.state].filter(Boolean).join(', ') ||
+                  `${localItem.district || ''}, ${localItem.state || ''}`,
+                landmark: orderData.landmark || localItem.landmark || '',
+                contactName: localItem.farmerName || 'Verified Producer',
+                phone: orderData.farmerPhone || '',
+              },
           deliveryLocation: deliveryLocation,
           status: 'transport_requested',
           rfqExpiresAt: rfqExpiresAt,
@@ -1429,6 +1458,21 @@ export async function depositOrderEscrow(orderId, paymentMetadata = {}) {
         .maybeSingle();
 
       if (!existingDel) {
+        let whPickup = null;
+        if (order.listing_id) {
+          const { data: srcListing } = await supabase
+            .from('listings')
+            .select('origin_warehouse_id, origin_receipt_number')
+            .eq('id', order.listing_id)
+            .maybeSingle();
+          if (srcListing?.origin_warehouse_id) {
+            whPickup = await resolveWarehousePickupLocation(
+              srcListing.origin_warehouse_id,
+              srcListing.origin_receipt_number
+            );
+          }
+        }
+
         const deliveryId = `del_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
         const deliveryNum = `DEL-${Math.floor(1000 + Math.random() * 9000)}`;
         await supabase.from('deliveries').insert([
@@ -1446,11 +1490,22 @@ export async function depositOrderEscrow(orderId, paymentMetadata = {}) {
             variety: order.variety || 'Standard Lot',
             quantity: order.quantity,
             unit: order.unit,
-            pickup_location: {
-              state: order.state || 'Madhya Pradesh',
-              district: order.district || 'Indore',
-              address: `${order.district || 'Farmgate'} Aggregation Depot`,
-            },
+            pickup_location: whPickup
+              ? {
+                  state: whPickup.state || order.state || 'Tamil Nadu',
+                  district: whPickup.district || order.district || 'Certified Warehouse Hub',
+                  address: whPickup.address,
+                  landmark: whPickup.landmark,
+                  contactName: whPickup.contactName,
+                  phone: whPickup.phone || '',
+                  warehouseId: whPickup.warehouseId,
+                  warehouseName: whPickup.warehouseName,
+                }
+              : {
+                  state: order.state || 'Madhya Pradesh',
+                  district: order.district || 'Indore',
+                  address: `${order.district || 'Farmgate'} Aggregation Depot`,
+                },
             delivery_location: {
               state: 'Tamil Nadu',
               district: 'Chennai',

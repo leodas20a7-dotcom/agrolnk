@@ -690,6 +690,59 @@ export async function confirmProduceInward(receiptId, { actualWeight, assayerGra
 }
 
 /**
+ * Resolve authoritative warehouse pickup details for a warehouse-origin listing or order
+ */
+export async function resolveWarehousePickupLocation(warehouseId, receiptNumber = null, chamber = null) {
+  if (!warehouseId) return null;
+  try {
+    const { data: wh } = await supabase
+      .from('warehouses')
+      .select('id, name, state, district, address, operator_name, operator_id')
+      .eq('id', warehouseId)
+      .maybeSingle();
+
+    if (!wh) return null;
+
+    let contactPhone = '';
+    if (wh.operator_id) {
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('phone')
+        .eq('id', wh.operator_id)
+        .maybeSingle();
+      if (prof?.phone) contactPhone = prof.phone;
+    }
+
+    const chamberPart = chamber ? ` (${chamber})` : '';
+    const fullAddress = [
+      `${wh.name || 'Certified Warehouse'}${chamberPart}`,
+      wh.address,
+      wh.district,
+      wh.state,
+    ]
+      .filter(Boolean)
+      .join(', ');
+
+    return {
+      warehouseId: wh.id,
+      warehouseName: wh.name || '',
+      state: wh.state || '',
+      district: wh.district || '',
+      address: fullAddress,
+      rawAddress: wh.address || '',
+      landmark: receiptNumber
+        ? `Warehouse Gate Pickup (e-NWR ${receiptNumber})`
+        : 'Certified Warehouse Gate Pickup',
+      contactName: wh.name || wh.operator_name || 'Warehouse Manager',
+      phone: contactPhone,
+    };
+  } catch (err) {
+    console.warn('resolveWarehousePickupLocation notice:', err);
+    return null;
+  }
+}
+
+/**
  * List produce from inventory for direct marketplace sale (Direct Database Operation)
  */
 export async function listProduceFromInventory(receiptId, listData, currentUser = null) {
@@ -741,6 +794,16 @@ export async function listProduceFromInventory(receiptId, listData, currentUser 
     const saleType = listData.saleType || 'direct';
     const pricePerKg = Number(listData.pricePerUnit || listData.price || 40);
 
+    const whLoc = await resolveWarehousePickupLocation(
+      receipt.warehouse_id,
+      receipt.receipt_number,
+      receipt.chamber
+    );
+    const resolvedState = whLoc?.state || 'Tamil Nadu';
+    const resolvedDistrict = whLoc?.district || 'Certified Warehouse Hub';
+    const resolvedVillage = whLoc?.address || [receipt.warehouse_name, receipt.chamber].filter(Boolean).join(' - ');
+    const resolvedLandmark = whLoc?.landmark || (receipt.receipt_number ? `Warehouse Gate Pickup (e-NWR ${receipt.receipt_number})` : '');
+
     let createdTradeItem = null;
     if (saleType === 'auction') {
       createdTradeItem = await createAuction({
@@ -754,8 +817,9 @@ export async function listProduceFromInventory(receiptId, listData, currentUser 
         startingBid: pricePerKg,
         reservePrice: Number(listData.reservePrice || pricePerKg * 1.1),
         durationMinutes: 1440,
-        state: receipt.warehouse_name || '',
-        district: receipt.chamber || 'Certified Warehouse Hub',
+        state: resolvedState,
+        district: resolvedDistrict,
+        village: resolvedVillage,
         originWarehouseId: receipt.warehouse_id,
         originReceiptNumber: receipt.receipt_number,
       });
@@ -772,8 +836,10 @@ export async function listProduceFromInventory(receiptId, listData, currentUser 
         pricePerUnit: pricePerKg,
         totalAmount: qtyToList * pricePerKg,
         saleType: 'direct',
-        state: receipt.warehouse_name || '',
-        district: receipt.chamber || 'Certified Warehouse Hub',
+        state: resolvedState,
+        district: resolvedDistrict,
+        village: resolvedVillage,
+        landmark: resolvedLandmark,
         status: 'active',
         originWarehouseId: receipt.warehouse_id,
         originReceiptNumber: receipt.receipt_number,
