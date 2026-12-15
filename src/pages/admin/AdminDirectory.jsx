@@ -301,6 +301,17 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                                 <CheckCircle2 className="w-3 h-3 mr-1" /> Onboarded
                               </Button>
                             )}
+                            {(item.onboarding_status === 'contacted' || item.onboarding_status === 'onboarded') && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleUpdateOnboardingStatus(item.id, 'directory')}
+                                className="text-[10px] py-1 px-2 border-[#CBD7D0] text-[#566861] hover:bg-[#F8FAF8] cursor-pointer"
+                                title="Reset back to directory"
+                              >
+                                Reset
+                              </Button>
+                            )}
                           </div>
                         )}
                       </td>
