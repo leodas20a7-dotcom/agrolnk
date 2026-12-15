@@ -5,7 +5,8 @@ import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import Pagination from '../../components/ui/Pagination';
 import SearchableSelect from '../../components/ui/SearchableSelect';
-import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock } from 'lucide-react';
+import DirectoryBulkUploadModal from '../../components/admin/DirectoryBulkUploadModal';
+import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../context/ToastContext';
 
@@ -19,6 +20,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
+  const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const pageSize = 10;
 
   const loadDirectory = async () => {
@@ -113,13 +115,25 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   return (
     <DashboardLayout currentUser={currentUser} onNavigate={onNavigate}>
       <div className="space-y-6 text-left">
-        <div>
-          <h1 className="text-2xl font-extrabold text-[#0B3326] font-heading">
-            All-India Ecosystem Directory
-          </h1>
-          <p className="text-sm text-[#566861] mt-1">
-            Manage outreach, contact details, and credential onboarding for {counts.Seller + counts.Buyer + counts.Partner + counts.Warehouse} organisations.
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-extrabold text-[#0B3326] font-heading">
+              All-India Ecosystem Directory
+            </h1>
+            <p className="text-sm text-[#566861] mt-1">
+              Manage outreach, contact details, and credential onboarding for {counts.Seller + counts.Buyer + counts.Partner + counts.Warehouse} organisations.
+            </p>
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => setIsBulkModalOpen(true)}
+            icon={Upload}
+            iconPosition="left"
+            className="text-xs font-bold bg-[#0B3326] hover:bg-[#144B3A] text-white shrink-0 cursor-pointer"
+          >
+            Bulk Import Excel
+          </Button>
         </div>
 
         {/* 4 Tabs */}
@@ -248,6 +262,11 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                       </td>
                       <td className="py-3 px-4 text-[#14211D]">
                         {[item.district, item.state].filter(Boolean).join(', ')}
+                        {item.address && (
+                          <span className="block text-[10px] text-[#566861] mt-0.5 line-clamp-1" title={item.address}>
+                            {item.address}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-[#566861]">
                         {activeTab === 'Warehouse'
@@ -329,6 +348,12 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           totalItems={filteredItems.length}
           itemsPerPage={pageSize}
           onPageChange={setCurrentPage}
+        />
+
+        <DirectoryBulkUploadModal
+          isOpen={isBulkModalOpen}
+          onClose={() => setIsBulkModalOpen(false)}
+          onImported={loadDirectory}
         />
       </div>
     </DashboardLayout>
