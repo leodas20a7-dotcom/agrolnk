@@ -835,10 +835,9 @@ export default function DashboardLayout({
                   icon={LogOut}
                   iconPosition="right"
                   title="Sign Out"
-                  className="text-xs text-[#566861] hover:text-[#0B3326] cursor-pointer px-2 xl:px-3 whitespace-nowrap"
-                >
-                  <span className="hidden xl:inline">Sign Out</span>
-                </Button>
+                  aria-label="Sign Out"
+                  className="text-xs text-[#566861] hover:text-rose-600 cursor-pointer p-2 whitespace-nowrap"
+                />
               </div>
 
               {/* Mobile Menu Toggle Button */}
