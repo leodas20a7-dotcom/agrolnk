@@ -39,7 +39,8 @@ export default function NetworkPortfolio({ onJoin }) {
       })
       .then(({ data, error }) => {
         if (!error && Array.isArray(data) && data.length > 0) {
-          setTopItems(data.slice(0, 10));
+          const filtered = data.filter((item) => item.agrowlink_role !== 'Partner');
+          if (filtered.length > 0) setTopItems(filtered.slice(0, 10));
         }
       })
       .catch(() => {});
@@ -92,13 +93,12 @@ export default function NetworkPortfolio({ onJoin }) {
           </p>
         </div>
 
-        {/* 4 Small Category Filter Buttons (No Counts) */}
+        {/* 3 Small Category Filter Buttons (No Counts, No Section 8 Partners on Landing) */}
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           {[
             { id: 'Seller', label: 'Sellers (FPOs / FPCs)', icon: Users },
             { id: 'Buyer', label: 'Buyers (Traders)', icon: Building2 },
             { id: 'Warehouse', label: 'Warehouses & Cold', icon: Warehouse },
-            { id: 'Partner', label: 'Partners (Section 8)', icon: Handshake },
           ].map((btn) => {
             const Icon = btn.icon;
             const isActive = selectedRole === btn.id;
