@@ -14,6 +14,19 @@ export default class ErrorBoundary extends React.Component {
 
   componentDidCatch(error, errorInfo) {
     console.error('AgrowLink Render Error caught by boundary:', error, errorInfo);
+    const msg = String(error?.message || '');
+    if (
+      msg.includes('Failed to fetch dynamically imported module') ||
+      msg.includes('Importing a module script failed')
+    ) {
+      try {
+        if (!sessionStorage.getItem('agrolnk_chunk_reloaded')) {
+          sessionStorage.setItem('agrolnk_chunk_reloaded', '1');
+          window.location.reload();
+          return;
+        }
+      } catch {}
+    }
     this.setState({ errorInfo });
   }
 
