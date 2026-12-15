@@ -27,7 +27,8 @@ import {
   Settings,
   Clock,
   Plus,
-  Navigation
+  Navigation,
+  Globe
 } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
