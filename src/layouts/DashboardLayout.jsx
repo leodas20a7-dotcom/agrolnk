@@ -1008,19 +1008,52 @@ export default function DashboardLayout({
       />
 
       {/* Sign Out Confirmation Modal */}
-      <AlertModal
-        isOpen={showSignOutConfirm}
-        onClose={() => setShowSignOutConfirm(false)}
-        title="Sign Out"
-        type="warning"
-        message="Do you want to sign out?"
-        description="You will need to sign in again to access your account and dashboard."
-        confirmText="Yes, Sign Out"
-        cancelText="Cancel"
-        showCancel={true}
-        onConfirm={handleConfirmSignOut}
-        onCancel={() => setShowSignOutConfirm(false)}
-      />
+      {showSignOutConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="relative bg-white rounded-3xl p-7 max-w-sm w-full border border-[#E5EDE8] shadow-2xl text-center space-y-5">
+            <button
+              type="button"
+              onClick={() => setShowSignOutConfirm(false)}
+              aria-label="Close"
+              className="absolute top-4 right-4 p-1.5 rounded-full text-[#8D9B95] hover:text-[#0B3326] hover:bg-[#F2FBF6] transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="mx-auto w-14 h-14 rounded-full bg-[#EBF5F0] border-4 border-[#F2FBF6] flex items-center justify-center">
+              <div className="w-10 h-10 rounded-full bg-[#10B981] flex items-center justify-center text-white shadow-xs">
+                <LogOut className="w-5 h-5" />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-extrabold text-[#0B3326] font-heading">
+                Do you want to sign out?
+              </h3>
+              <p className="text-xs text-[#566861] leading-relaxed">
+                You will need to sign in again to access your account and dashboard.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowSignOutConfirm(false)}
+                className="w-full py-2.5 px-4 rounded-xl border border-[#CBD7D0] bg-white hover:bg-[#F8FAF8] text-xs font-bold text-[#14211D] transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSignOut}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#0B3326] hover:bg-[#144B3A] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+              >
+                Yes, Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
