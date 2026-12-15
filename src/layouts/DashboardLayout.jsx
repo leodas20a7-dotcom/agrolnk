@@ -300,7 +300,7 @@ export default function DashboardLayout({
     },
     {
       type: 'single',
-      label: 'All-India Directory',
+      label: 'Directory',
       page: 'admin-directory',
       icon: Globe,
     },
