@@ -802,18 +802,18 @@ export default function AdminDashboard({ currentUser, onNavigate }) {
                             </div>
                           </td>
 
-                          <td className="py-3 px-3">
-                            <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${
                               lot.status === 'sold'
                                 ? 'bg-neutral-100 text-neutral-600'
                                 : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             }`}>
-                              <span className={`w-1.5 h-1.5 rounded-full ${lot.status === 'sold' ? 'bg-neutral-400' : 'bg-emerald-500'}`} />
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${lot.status === 'sold' ? 'bg-neutral-400' : 'bg-emerald-500'}`} />
                               {lot.status === 'sold' ? 'Sold Out' : 'Active Listing'}
                             </span>
                           </td>
 
-                          <td className="py-3 px-3 text-right">
+                          <td className="py-3 px-3 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-1.5">
                               <button
                                 type="button"

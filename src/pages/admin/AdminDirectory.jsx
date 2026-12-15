@@ -4,6 +4,7 @@ import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import Pagination from '../../components/ui/Pagination';
+import SearchableSelect from '../../components/ui/SearchableSelect';
 import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../context/ToastContext';
@@ -14,11 +15,11 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const [warehouses, setWarehouses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [stateFilter, setStateFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('Tamil Nadu');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 20;
+  const pageSize = 10;
 
   const loadDirectory = async () => {
     setLoading(true);
@@ -134,7 +135,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
             return (
               <button
                 key={tab.id}
-                onClick={() => { setActiveTab(tab.id); setStateFilter('all'); setCurrentPage(1); }}
+                onClick={() => { setActiveTab(tab.id); setCurrentPage(1); }}
                 className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-all ${
                   active ? 'bg-[#0B3326] text-white shadow-xs' : 'bg-white border border-[#E5EDE8] text-[#566861] hover:bg-[#F2FBF6]'
                 }`}
@@ -158,39 +159,65 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
               className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E5EDE8] text-xs"
             />
           </div>
-          <select
-            value={stateFilter}
-            onChange={(e) => { setStateFilter(e.target.value); setCurrentPage(1); }}
-            className="px-3 py-2 rounded-xl border border-[#E5EDE8] text-xs font-semibold bg-white"
-          >
-            <option value="all">All States ({availableStates.length})</option>
-            {availableStates.map((st) => <option key={st} value={st}>{st}</option>)}
-          </select>
+          <div className="w-full sm:w-52">
+            <SearchableSelect
+              options={[
+                { value: 'all', label: `All States (${availableStates.length})` },
+                ...availableStates.map((st) => ({ value: st, label: st })),
+              ]}
+              value={stateFilter}
+              onChange={(val) => { setStateFilter(val); setCurrentPage(1); }}
+              placeholder="Select State"
+              searchPlaceholder="Search state..."
+              buttonClassName="bg-[#F8FAF8] py-2 text-xs"
+            />
+          </div>
           {activeTab !== 'Warehouse' && (
             <>
-              <select
-                value={priorityFilter}
-                onChange={(e) => { setPriorityFilter(e.target.value); setCurrentPage(1); }}
-                className="px-3 py-2 rounded-xl border border-[#E5EDE8] text-xs font-semibold bg-white"
-              >
-                <option value="all">All Priorities</option>
-                <option value="High">High</option>
-                <option value="Medium">Medium</option>
-                <option value="Low">Low</option>
-              </select>
-              <select
-                value={statusFilter}
-                onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }}
-                className="px-3 py-2 rounded-xl border border-[#E5EDE8] text-xs font-semibold bg-white"
-              >
-                <option value="all">All Outreach Status</option>
-                <option value="directory">Directory (Not Contacted)</option>
-                <option value="contacted">Contacted</option>
-                <option value="onboarded">Onboarded</option>
-              </select>
+              <div className="w-full sm:w-40">
+                <SearchableSelect
+                  options={[
+                    { value: 'all', label: 'All Priorities' },
+                    { value: 'High', label: 'High Priority' },
+                    { value: 'Medium', label: 'Medium Priority' },
+                    { value: 'Low', label: 'Low Priority' },
+                  ]}
+                  value={priorityFilter}
+                  onChange={(val) => { setPriorityFilter(val); setCurrentPage(1); }}
+                  placeholder="Priority"
+                  searchPlaceholder="Search priority..."
+                  buttonClassName="bg-[#F8FAF8] py-2 text-xs"
+                />
+              </div>
+              <div className="w-full sm:w-48">
+                <SearchableSelect
+                  options={[
+                    { value: 'all', label: 'All Outreach Status' },
+                    { value: 'directory', label: 'Directory (Not Contacted)' },
+                    { value: 'contacted', label: 'Contacted' },
+                    { value: 'onboarded', label: 'Onboarded' },
+                  ]}
+                  value={statusFilter}
+                  onChange={(val) => { setStatusFilter(val); setCurrentPage(1); }}
+                  placeholder="Outreach Status"
+                  searchPlaceholder="Search status..."
+                  buttonClassName="bg-[#F8FAF8] py-2 text-xs"
+                />
+              </div>
             </>
           )}
         </Card>
+
+        {/* Top Pagination Bar */}
+        {!loading && filteredItems.length > 0 && (
+          <Pagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalItems={filteredItems.length}
+            itemsPerPage={pageSize}
+            onPageChange={setCurrentPage}
+          />
+        )}
 
         {/* Table */}
         <Card className="bg-white border border-[#E5EDE8] overflow-hidden">
