@@ -4,6 +4,7 @@ import HeroSection from '../components/HeroSection';
 import EcosystemFlow from '../components/EcosystemFlow';
 import SellingMethods from '../components/SellingMethods';
 import Stakeholders from '../components/Stakeholders';
+import NetworkPortfolio from '../components/NetworkPortfolio';
 import MissionBanner from '../components/MissionBanner';
 import Footer from '../components/Footer';
 
@@ -57,6 +58,9 @@ export default function Landing({ onNavigate }) {
           highlightedRole={highlightedRole}
           onSelectRole={(role) => onNavigate('register', { initialRole: role })}
         />
+
+        {/* Step 8b: All-India Read-Only Network Portfolio */}
+        <NetworkPortfolio onJoin={() => onNavigate('register')} />
 
         {/* Step 9: Mission & Core Value Pillars */}
         <MissionBanner onJoin={() => onNavigate('register')} />

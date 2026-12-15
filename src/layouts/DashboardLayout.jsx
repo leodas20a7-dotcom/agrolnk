@@ -299,6 +299,12 @@ export default function DashboardLayout({
     },
     {
       type: 'single',
+      label: 'All-India Directory',
+      page: 'admin-directory',
+      icon: Globe,
+    },
+    {
+      type: 'single',
       label: 'Settings & Users',
       page: 'admin-settings',
       icon: Settings,

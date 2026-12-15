@@ -55,6 +55,7 @@ const FoodProcessorDashboard = lazy(() => import('./pages/processor/FoodProcesso
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
 const UserVerificationQueue = lazy(() => import('./pages/admin/UserVerificationQueue'));
 const EscrowCommissionLedger = lazy(() => import('./pages/admin/EscrowCommissionLedger'));
+const AdminDirectory = lazy(() => import('./pages/admin/AdminDirectory'));
 const InspectionDisputes = lazy(() => import('./pages/admin/InspectionDisputes'));
 const AdminSettings = lazy(() => import('./pages/admin/AdminSettings'));
 
@@ -80,6 +81,7 @@ const VALID_ROUTES = new Set([
   'admin-verification',
   'admin-escrow',
   'admin-disputes',
+  'admin-directory',
   'admin-settings',
   'admin-commodities',
   // Farmer & FPO
@@ -828,6 +830,15 @@ export default function App() {
             currentUser={currentUser || navState.user}
             onNavigate={handleNavigate}
             navState={currentPage === 'admin-commodities' ? { ...(navState || {}), initialTab: 'commodities' } : navState}
+          />
+        </ProtectedRoute>
+      )}
+
+      {currentPage === 'admin-directory' && (
+        <ProtectedRoute requiredRole="admin" onNavigate={handleNavigate}>
+          <AdminDirectory
+            currentUser={currentUser || navState.user}
+            onNavigate={handleNavigate}
           />
         </ProtectedRoute>
       )}
