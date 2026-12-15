@@ -17,6 +17,7 @@ const FALLBACK_TOP_10 = [
 
 export default function NetworkPortfolio({ onJoin }) {
   const [stats, setStats] = useState({ sellers: 747, buyers: 880, partners: 147, warehouses: 444, total: 2218, states_count: 35 });
+  const [selectedRole, setSelectedRole] = useState('all');
   const [topItems, setTopItems] = useState(FALLBACK_TOP_10);
 
   useEffect(() => {
@@ -25,10 +26,12 @@ export default function NetworkPortfolio({ onJoin }) {
         setStats(data);
       }
     }).catch(() => {});
+  }, []);
 
+  useEffect(() => {
     supabase
       .rpc('get_public_network_directory', {
-        p_role: 'all',
+        p_role: selectedRole,
         p_state: 'Tamil Nadu',
         p_search: '',
         p_limit: 10,
@@ -40,7 +43,7 @@ export default function NetworkPortfolio({ onJoin }) {
         }
       })
       .catch(() => {});
-  }, []);
+  }, [selectedRole]);
 
   const roleBadgeClass = (role) => {
     if (role === 'Seller') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
@@ -89,30 +92,30 @@ export default function NetworkPortfolio({ onJoin }) {
           </p>
         </div>
 
-        {/* Summary Stat Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* 4 Small Category Filter Buttons (No Counts) */}
+        <div className="flex flex-wrap items-center justify-center gap-2.5">
           {[
-            { label: 'Sellers (FPOs / FPCs)', count: stats.sellers, icon: Users, color: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
-            { label: 'Buyers (Traders)', count: stats.buyers, icon: Building2, color: 'text-blue-700 bg-blue-50 border-blue-200' },
-            { label: 'Warehouses & Cold', count: stats.warehouses, icon: Warehouse, color: 'text-amber-700 bg-amber-50 border-amber-200' },
-            { label: 'Partners (Section 8)', count: stats.partners, icon: Handshake, color: 'text-purple-700 bg-purple-50 border-purple-200' },
-          ].map((card) => {
-            const Icon = card.icon;
+            { id: 'Seller', label: 'Sellers (FPOs / FPCs)', icon: Users },
+            { id: 'Buyer', label: 'Buyers (Traders)', icon: Building2 },
+            { id: 'Warehouse', label: 'Warehouses & Cold', icon: Warehouse },
+            { id: 'Partner', label: 'Partners (Section 8)', icon: Handshake },
+          ].map((btn) => {
+            const Icon = btn.icon;
+            const isActive = selectedRole === btn.id;
             return (
-              <div
-                key={card.label}
-                className="p-4 rounded-2xl border border-[#E5EDE8] bg-[#F8FAF8] text-left transition-transform duration-300 hover:-translate-y-1"
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => setSelectedRole(isActive ? 'all' : btn.id)}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                  isActive
+                    ? 'bg-[#0B3326] text-white border-[#0B3326] shadow-xs'
+                    : 'bg-[#F8FAF8] text-[#14211D] border-[#E5EDE8] hover:border-[#10B981] hover:bg-[#F2FBF6]'
+                }`}
               >
-                <div className="flex items-center justify-between mb-2">
-                  <span className={`p-2 rounded-xl border ${card.color}`}>
-                    <Icon className="w-4 h-4" />
-                  </span>
-                  <span className="text-xl sm:text-2xl font-extrabold text-[#0B3326]">
-                    {Number(card.count || 0).toLocaleString('en-IN')}
-                  </span>
-                </div>
-                <div className="text-xs font-bold text-[#14211D]">{card.label}</div>
-              </div>
+                <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-[#34D399]' : 'text-[#10B981]'}`} />
+                <span>{btn.label}</span>
+              </button>
             );
           })}
         </div>
