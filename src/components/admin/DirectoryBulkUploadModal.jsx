@@ -132,6 +132,7 @@ export default function DirectoryBulkUploadModal({ isOpen, onClose, onImported }
             contact_name: String(r['Contact Person'] || r['contact_name'] || '').trim() || null,
             phone: String(r['Phone'] || r['phone'] || '').trim() || null,
             email: String(r['Email'] || r['email'] || '').trim() || null,
+            logo_url: String(r['Logo URL'] || r['logo_url'] || '').trim() || null,
             priority: String(r['Priority'] || r['priority'] || 'Medium').trim(),
             onboarding_status: 'directory',
           });

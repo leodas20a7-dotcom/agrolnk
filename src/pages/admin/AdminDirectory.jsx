@@ -255,10 +255,22 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                   {paginatedItems.map((item) => (
                     <tr key={item.id} className="hover:bg-[#F8FAF8]">
                       <td className="py-3 px-4 font-bold text-[#0B3326]">
-                        {activeTab === 'Warehouse' ? item.name : item.organisation_name}
-                        <span className="block text-[10px] font-normal text-[#566861] mt-0.5">
-                          {activeTab === 'Warehouse' ? item.id : `${item.id} • ${item.category || ''}`}
-                        </span>
+                        <div className="flex items-center gap-2.5">
+                          {activeTab !== 'Warehouse' && item.logo_url ? (
+                            <img
+                              src={item.logo_url}
+                              alt={item.organisation_name}
+                              onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                              className="w-8 h-8 rounded-lg object-contain bg-white border border-[#E5EDE8] p-0.5 shrink-0"
+                            />
+                          ) : null}
+                          <div>
+                            {activeTab === 'Warehouse' ? item.name : item.organisation_name}
+                            <span className="block text-[10px] font-normal text-[#566861] mt-0.5">
+                              {activeTab === 'Warehouse' ? item.id : `${item.id} • ${item.category || ''}`}
+                            </span>
+                          </div>
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-[#14211D]">
                         {[item.district, item.state].filter(Boolean).join(', ')}

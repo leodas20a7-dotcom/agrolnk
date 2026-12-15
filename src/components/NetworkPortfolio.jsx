@@ -49,6 +49,13 @@ export default function NetworkPortfolio({ onJoin }) {
     return 'bg-purple-50 text-purple-800 border-purple-200';
   };
 
+  const getInitials = (name = '') => {
+    const parts = String(name).trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return 'AG';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  };
+
   const marqueeItems = [...topItems, ...topItems];
 
   return (
@@ -129,9 +136,23 @@ export default function NetworkPortfolio({ onJoin }) {
                     {item.category}
                   </span>
                 </div>
-                <h3 className="text-sm font-bold text-[#0B3326] line-clamp-2 min-h-[2.5rem]">
-                  {item.organisation_name}
-                </h3>
+                <div className="flex items-center gap-3">
+                  {item.logo_url ? (
+                    <img
+                      src={item.logo_url}
+                      alt={item.organisation_name}
+                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                      className="w-10 h-10 rounded-xl object-contain bg-white border border-[#E5EDE8] p-1 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-xl bg-[#EBF5F0] border border-[#CBD7D0] flex items-center justify-center text-xs font-extrabold text-[#0B3326] shrink-0">
+                      {getInitials(item.organisation_name)}
+                    </div>
+                  )}
+                  <h3 className="text-sm font-bold text-[#0B3326] line-clamp-2">
+                    {item.organisation_name}
+                  </h3>
+                </div>
                 <div className="text-xs text-[#566861] flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
                   <span className="truncate">
