@@ -6,7 +6,7 @@ import Button from '../../components/ui/Button';
 import Pagination from '../../components/ui/Pagination';
 import SearchableSelect from '../../components/ui/SearchableSelect';
 import DirectoryBulkUploadModal from '../../components/admin/DirectoryBulkUploadModal';
-import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload } from 'lucide-react';
+import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload, Landmark, Truck } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../context/ToastContext';
 
@@ -26,12 +26,17 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const loadDirectory = async () => {
     setLoading(true);
     try {
-      const [{ data: leadBatch1 }, { data: leadBatch2 }, { data: whRows }] = await Promise.all([
+      const [{ data: leadBatch1 }, { data: leadBatch2 }, { data: leadBatch3 }, { data: whRows }] = await Promise.all([
         supabase.from('directory_leads').select('*').order('state', { ascending: true }).order('organisation_name', { ascending: true }).range(0, 999),
         supabase.from('directory_leads').select('*').order('state', { ascending: true }).order('organisation_name', { ascending: true }).range(1000, 1999),
+        supabase.from('directory_leads').select('*').order('state', { ascending: true }).order('organisation_name', { ascending: true }).range(2000, 2999),
         supabase.from('warehouses').select('id, name, operator_name, state, district, address, capacity_total, unit, is_cold_storage, remarks').order('state', { ascending: true }).order('name', { ascending: true }).range(0, 999),
       ]);
-      const allLeads = [...(Array.isArray(leadBatch1) ? leadBatch1 : []), ...(Array.isArray(leadBatch2) ? leadBatch2 : [])];
+      const allLeads = [
+        ...(Array.isArray(leadBatch1) ? leadBatch1 : []),
+        ...(Array.isArray(leadBatch2) ? leadBatch2 : []),
+        ...(Array.isArray(leadBatch3) ? leadBatch3 : []),
+      ];
       setLeads(allLeads);
       setWarehouses(Array.isArray(whRows) ? whRows : []);
     } catch (err) {
@@ -48,7 +53,15 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const normalizedLeads = useMemo(() => (
     leads.map((r) => {
       const roleRaw = String(r.agrowlink_role || '').toLowerCase();
-      const normRole = roleRaw.includes('seller') ? 'Seller' : roleRaw.includes('buyer') ? 'Buyer' : 'Partner';
+      const normRole = roleRaw.includes('seller')
+        ? 'Seller'
+        : roleRaw.includes('buyer')
+        ? 'Buyer'
+        : roleRaw.includes('financier')
+        ? 'Financier'
+        : roleRaw.includes('transporter')
+        ? 'Transporter'
+        : 'Partner';
       return { ...r, normRole };
     })
   ), [leads]);
@@ -56,6 +69,8 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const counts = useMemo(() => ({
     Seller: normalizedLeads.filter((l) => l.normRole === 'Seller').length,
     Buyer: normalizedLeads.filter((l) => l.normRole === 'Buyer').length,
+    Financier: normalizedLeads.filter((l) => l.normRole === 'Financier').length,
+    Transporter: normalizedLeads.filter((l) => l.normRole === 'Transporter').length,
     Partner: normalizedLeads.filter((l) => l.normRole === 'Partner').length,
     Warehouse: warehouses.length,
   }), [normalizedLeads, warehouses]);
@@ -121,7 +136,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
               All-India Ecosystem Directory
             </h1>
             <p className="text-sm text-[#566861] mt-1">
-              Manage outreach, contact details, and credential onboarding for {counts.Seller + counts.Buyer + counts.Partner + counts.Warehouse} organisations.
+              Manage outreach, contact details, and credential onboarding for {counts.Seller + counts.Buyer + counts.Financier + counts.Transporter + counts.Partner + counts.Warehouse} organisations.
             </p>
           </div>
           <Button
@@ -136,11 +151,13 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           </Button>
         </div>
 
-        {/* 4 Tabs */}
+        {/* 6 Tabs */}
         <div className="flex flex-wrap gap-2">
           {[
             { id: 'Seller', label: `Sellers / FPOs (${counts.Seller})`, icon: Users },
             { id: 'Buyer', label: `Buyers / Traders (${counts.Buyer})`, icon: Building2 },
+            { id: 'Financier', label: `Financiers (${counts.Financier})`, icon: Landmark },
+            { id: 'Transporter', label: `Transporters (${counts.Transporter})`, icon: Truck },
             { id: 'Partner', label: `Partners (${counts.Partner})`, icon: Handshake },
             { id: 'Warehouse', label: `Warehouses & Cold (${counts.Warehouse})`, icon: Warehouse },
           ].map((tab) => {
