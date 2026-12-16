@@ -6,6 +6,7 @@ import Button from '../../components/ui/Button';
 import Pagination from '../../components/ui/Pagination';
 import SearchableSelect from '../../components/ui/SearchableSelect';
 import DirectoryBulkUploadModal from '../../components/admin/DirectoryBulkUploadModal';
+import DirectoryDetailModal from '../../components/admin/DirectoryDetailModal';
 import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload, Landmark, Truck } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../context/ToastContext';
@@ -21,6 +22,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const [statusFilter, setStatusFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+  const [selectedItem, setSelectedItem] = useState(null);
   const pageSize = 10;
 
   const loadDirectory = async () => {
@@ -282,7 +284,13 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                             />
                           ) : null}
                           <div>
-                            {activeTab === 'Warehouse' ? item.name : item.organisation_name}
+                            <button
+                              type="button"
+                              onClick={() => setSelectedItem(item)}
+                              className="text-left font-bold text-[#0B3326] hover:text-emerald-700 hover:underline cursor-pointer"
+                            >
+                              {activeTab === 'Warehouse' ? item.name : item.organisation_name}
+                            </button>
                             <span className="block text-[10px] font-normal text-[#566861] mt-0.5">
                               {activeTab === 'Warehouse' ? item.id : `${item.id} • ${item.category || ''}`}
                             </span>
@@ -383,6 +391,21 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           isOpen={isBulkModalOpen}
           onClose={() => setIsBulkModalOpen(false)}
           onImported={loadDirectory}
+        />
+
+        <DirectoryDetailModal
+          isOpen={Boolean(selectedItem)}
+          onClose={() => setSelectedItem(null)}
+          item={selectedItem}
+          isWarehouse={activeTab === 'Warehouse'}
+          onUpdated={(updated, isWh) => {
+            setSelectedItem(updated);
+            if (isWh) {
+              setWarehouses((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
+            } else {
+              setLeads((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+            }
+          }}
         />
       </div>
     </DashboardLayout>
