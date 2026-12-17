@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Building2, Users, Warehouse, Handshake, MapPin, Package, ArrowRight } from 'lucide-react';
+import { Building2, Users, Warehouse, Handshake, MapPin, Package, ArrowRight, Landmark, Truck } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 const FALLBACK_TOP_10 = [
@@ -50,6 +50,8 @@ export default function NetworkPortfolio({ onJoin }) {
     if (role === 'Seller') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
     if (role === 'Buyer') return 'bg-blue-50 text-blue-800 border-blue-200';
     if (role === 'Warehouse') return 'bg-amber-50 text-amber-800 border-amber-200';
+    if (role === 'Financier') return 'bg-indigo-50 text-indigo-800 border-indigo-200';
+    if (role === 'Transporter') return 'bg-orange-50 text-orange-800 border-orange-200';
     return 'bg-purple-50 text-purple-800 border-purple-200';
   };
 
@@ -89,15 +91,17 @@ export default function NetworkPortfolio({ onJoin }) {
             {Number(stats.total || 0).toLocaleString('en-IN')}+ Verified Agri-Organisations Across {stats.states_count || 35} States &amp; UTs
           </h2>
           <p className="text-sm text-[#566861]">
-            Trusted by leading FPOs, APMC/e-NAM Traders, Onboarding Partners, and Warehouses &amp; Cold Storages across India.
+            Trusted by leading FPOs, APMC/e-NAM Traders, Financial Institutions, Transporters, and Warehouses &amp; Cold Storages across India.
           </p>
         </div>
 
-        {/* 3 Small Category Filter Buttons (No Counts, No Section 8 Partners on Landing) */}
+        {/* 5 Small Category Filter Buttons (No Counts, No Section 8 Partners on Landing) */}
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           {[
             { id: 'Seller', label: 'Sellers (FPOs / FPCs)', icon: Users },
             { id: 'Buyer', label: 'Buyers (Traders)', icon: Building2 },
+            { id: 'Financier', label: 'Financial Institutions', icon: Landmark },
+            { id: 'Transporter', label: 'Transporters', icon: Truck },
             { id: 'Warehouse', label: 'Warehouses & Cold', icon: Warehouse },
           ].map((btn) => {
             const Icon = btn.icon;
