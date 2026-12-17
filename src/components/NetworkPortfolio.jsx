@@ -32,7 +32,7 @@ export default function NetworkPortfolio({ onJoin }) {
     supabase
       .rpc('get_public_network_directory', {
         p_role: selectedRole,
-        p_state: 'Tamil Nadu',
+        p_state: (selectedRole === 'Financier' || selectedRole === 'Transporter') ? 'all' : 'Tamil Nadu',
         p_search: '',
         p_limit: 10,
         p_offset: 0,
