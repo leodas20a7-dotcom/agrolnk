@@ -11,10 +11,21 @@ import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircl
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../context/ToastContext';
 
+const INDIAN_STATES = [
+  'All India', 'Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam',
+  'Bihar', 'Chandigarh', 'Chhattisgarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Delhi',
+  'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jammu and Kashmir', 'Jharkhand',
+  'Karnataka', 'Kerala', 'Ladakh', 'Lakshadweep', 'Madhya Pradesh', 'Maharashtra',
+  'Manipur', 'Meghalaya', 'Mizoram', 'Multi-state', 'Nagaland', 'Odisha', 'Puducherry',
+  'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura',
+  'Uttar Pradesh', 'Uttarakhand', 'West Bengal',
+];
+
 export default function AdminDirectory({ currentUser, onNavigate }) {
-  const [activeTab, setActiveTab] = useState('Seller'); // 'Seller' | 'Buyer' | 'Partner' | 'Warehouse'
-  const [leads, setLeads] = useState([]);
-  const [warehouses, setWarehouses] = useState([]);
+  const [activeTab, setActiveTab] = useState('Seller'); // 'Seller' | 'Buyer' | 'Financier' | 'Transporter' | 'Partner' | 'Warehouse'
+  const [items, setItems] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [counts, setCounts] = useState({ Seller: 0, Buyer: 0, Financier: 0, Transporter: 0, Partner: 0, Warehouse: 0 });
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [stateFilter, setStateFilter] = useState('Tamil Nadu');
@@ -25,22 +36,71 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const [selectedItem, setSelectedItem] = useState(null);
   const pageSize = 10;
 
+  const loadCounts = async () => {
+    try {
+      const roles = ['Seller', 'Buyer', 'Financier', 'Transporter', 'Partner'];
+      const results = await Promise.all([
+        ...roles.map((r) =>
+          supabase.from('directory_leads').select('id', { count: 'exact', head: true }).eq('agrowlink_role', r)
+        ),
+        supabase.from('warehouses').select('id', { count: 'exact', head: true }),
+      ]);
+      setCounts({
+        Seller: results[0].count || 0,
+        Buyer: results[1].count || 0,
+        Financier: results[2].count || 0,
+        Transporter: results[3].count || 0,
+        Partner: results[4].count || 0,
+        Warehouse: results[5].count || 0,
+      });
+    } catch (err) {
+      console.error('Failed to load directory counts:', err);
+    }
+  };
+
   const loadDirectory = async () => {
     setLoading(true);
     try {
-      const [{ data: leadBatch1 }, { data: leadBatch2 }, { data: leadBatch3 }, { data: whRows }] = await Promise.all([
-        supabase.from('directory_leads').select('*').order('state', { ascending: true }).order('organisation_name', { ascending: true }).range(0, 999),
-        supabase.from('directory_leads').select('*').order('state', { ascending: true }).order('organisation_name', { ascending: true }).range(1000, 1999),
-        supabase.from('directory_leads').select('*').order('state', { ascending: true }).order('organisation_name', { ascending: true }).range(2000, 2999),
-        supabase.from('warehouses').select('id, name, operator_name, state, district, address, capacity_total, unit, is_cold_storage, remarks').order('state', { ascending: true }).order('name', { ascending: true }).range(0, 999),
-      ]);
-      const allLeads = [
-        ...(Array.isArray(leadBatch1) ? leadBatch1 : []),
-        ...(Array.isArray(leadBatch2) ? leadBatch2 : []),
-        ...(Array.isArray(leadBatch3) ? leadBatch3 : []),
-      ];
-      setLeads(allLeads);
-      setWarehouses(Array.isArray(whRows) ? whRows : []);
+      const from = (currentPage - 1) * pageSize;
+      const to = from + pageSize - 1;
+      const q = searchQuery.trim();
+
+      if (activeTab === 'Warehouse') {
+        let query = supabase
+          .from('warehouses')
+          .select('id, name, operator_name, state, district, address, capacity_total, unit, is_cold_storage, remarks', { count: 'exact' });
+        if (stateFilter !== 'all') query = query.eq('state', stateFilter);
+        if (q) {
+          query = query.or(`name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,operator_name.ilike.%${q}%`);
+        }
+        const { data, count, error } = await query
+          .order('state', { ascending: true })
+          .order('name', { ascending: true })
+          .range(from, to);
+        if (error) throw error;
+        setItems(Array.isArray(data) ? data : []);
+        setTotalCount(count || 0);
+      } else {
+        let query = supabase
+          .from('directory_leads')
+          .select('*', { count: 'exact' })
+          .eq('agrowlink_role', activeTab);
+        if (stateFilter !== 'all') query = query.eq('state', stateFilter);
+        if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
+        if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
+        if (q) {
+          query = query.or(
+            `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
+          );
+        }
+        const { data, count, error } = await query
+          .order('state', { ascending: true })
+          .order('organisation_name', { ascending: true })
+          .range(from, to);
+        if (error) throw error;
+        setItems(Array.isArray(data) ? data : []);
+        setTotalCount(count || 0);
+      }
     } catch (err) {
       console.error('Failed to load directory:', err);
     } finally {
@@ -49,71 +109,16 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   };
 
   useEffect(() => {
-    loadDirectory();
+    loadCounts();
   }, []);
 
-  const normalizedLeads = useMemo(() => (
-    leads.map((r) => {
-      const roleRaw = String(r.agrowlink_role || '').toLowerCase();
-      const normRole = roleRaw.includes('seller')
-        ? 'Seller'
-        : roleRaw.includes('buyer')
-        ? 'Buyer'
-        : roleRaw.includes('financier')
-        ? 'Financier'
-        : roleRaw.includes('transporter')
-        ? 'Transporter'
-        : 'Partner';
-      return { ...r, normRole };
-    })
-  ), [leads]);
+  useEffect(() => {
+    loadDirectory();
+  }, [activeTab, stateFilter, priorityFilter, statusFilter, searchQuery, currentPage]);
 
-  const counts = useMemo(() => ({
-    Seller: normalizedLeads.filter((l) => l.normRole === 'Seller').length,
-    Buyer: normalizedLeads.filter((l) => l.normRole === 'Buyer').length,
-    Financier: normalizedLeads.filter((l) => l.normRole === 'Financier').length,
-    Transporter: normalizedLeads.filter((l) => l.normRole === 'Transporter').length,
-    Partner: normalizedLeads.filter((l) => l.normRole === 'Partner').length,
-    Warehouse: warehouses.length,
-  }), [normalizedLeads, warehouses]);
-
-  const availableStates = useMemo(() => {
-    const set = new Set();
-    if (activeTab === 'Warehouse') {
-      warehouses.forEach((w) => { if (w.state) set.add(w.state); });
-    } else {
-      normalizedLeads.filter((l) => l.normRole === activeTab).forEach((l) => { if (l.state) set.add(l.state); });
-    }
-    return Array.from(set).sort();
-  }, [activeTab, normalizedLeads, warehouses]);
-
-  const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (activeTab === 'Warehouse') {
-      return warehouses.filter((w) => {
-        if (stateFilter !== 'all' && w.state !== stateFilter) return false;
-        if (q) {
-          const hay = `${w.name || ''} ${w.district || ''} ${w.state || ''} ${w.operator_name || ''}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      });
-    }
-    return normalizedLeads.filter((l) => {
-      if (l.normRole !== activeTab) return false;
-      if (stateFilter !== 'all' && l.state !== stateFilter) return false;
-      if (priorityFilter !== 'all' && String(l.priority || '').toLowerCase() !== priorityFilter.toLowerCase()) return false;
-      if (statusFilter !== 'all' && (l.onboarding_status || 'directory') !== statusFilter) return false;
-      if (q) {
-        const hay = `${l.organisation_name || ''} ${l.district || ''} ${l.state || ''} ${l.commodities || ''} ${l.contact_name || ''} ${l.email || ''} ${l.phone || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [activeTab, warehouses, normalizedLeads, stateFilter, priorityFilter, statusFilter, searchQuery]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
-  const paginatedItems = filteredItems.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const availableStates = INDIAN_STATES;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const paginatedItems = items;
 
   const handleUpdateOnboardingStatus = async (leadId, nextStatus) => {
     try {
@@ -122,7 +127,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         .update({ onboarding_status: nextStatus, updated_at: new Date().toISOString() })
         .eq('id', leadId);
       if (error) throw error;
-      setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, onboarding_status: nextStatus } : l)));
+      setItems((prev) => prev.map((l) => (l.id === leadId ? { ...l, onboarding_status: nextStatus } : l)));
       toast.success(`Lead marked as ${nextStatus}.`);
     } catch (err) {
       toast.error(err?.message || 'Failed to update lead status.');
@@ -382,7 +387,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         <Pagination
           currentPage={currentPage}
           totalPages={totalPages}
-          totalItems={filteredItems.length}
+          totalItems={totalCount}
           itemsPerPage={pageSize}
           onPageChange={setCurrentPage}
         />
@@ -390,7 +395,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         <DirectoryBulkUploadModal
           isOpen={isBulkModalOpen}
           onClose={() => setIsBulkModalOpen(false)}
-          onImported={loadDirectory}
+          onImported={() => { loadCounts(); loadDirectory(); }}
         />
 
         <DirectoryDetailModal
@@ -398,13 +403,9 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           onClose={() => setSelectedItem(null)}
           item={selectedItem}
           isWarehouse={activeTab === 'Warehouse'}
-          onUpdated={(updated, isWh) => {
+          onUpdated={(updated) => {
             setSelectedItem(updated);
-            if (isWh) {
-              setWarehouses((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
-            } else {
-              setLeads((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
-            }
+            setItems((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
           }}
         />
       </div>
