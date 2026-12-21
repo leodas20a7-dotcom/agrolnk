@@ -5,7 +5,7 @@ import Badge from '../ui/Badge';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../context/ToastContext';
 
-export default function DirectoryDetailModal({ isOpen, onClose, item, isWarehouse, onUpdated }) {
+export default function DirectoryDetailModal({ isOpen, onClose, item, isWarehouse, tableName = 'directory_leads', onUpdated }) {
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({});
@@ -59,7 +59,7 @@ export default function DirectoryDetailModal({ isOpen, onClose, item, isWarehous
           logo_url: form.logo_url || null,
           onboarding_status: form.onboarding_status || 'directory',
         };
-        const { error } = await supabase.from('directory_leads').update(payload).eq('id', item.id);
+        const { error } = await supabase.from(tableName).update(payload).eq('id', item.id);
         if (error) throw error;
         toast.success('Organisation details updated');
         onUpdated?.({ ...item, ...payload }, false);

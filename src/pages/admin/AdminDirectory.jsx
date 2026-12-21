@@ -7,7 +7,7 @@ import Pagination from '../../components/ui/Pagination';
 import SearchableSelect from '../../components/ui/SearchableSelect';
 import DirectoryBulkUploadModal from '../../components/admin/DirectoryBulkUploadModal';
 import DirectoryDetailModal from '../../components/admin/DirectoryDetailModal';
-import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload, Download, Landmark, Truck } from 'lucide-react';
+import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload, Download, Landmark, Truck, AlertTriangle } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../context/ToastContext';
 
@@ -25,7 +25,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const [activeTab, setActiveTab] = useState('Seller'); // 'Seller' | 'Buyer' | 'Financier' | 'Transporter' | 'Partner' | 'Warehouse'
   const [items, setItems] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
-  const [counts, setCounts] = useState({ Seller: 0, Buyer: 0, Financier: 0, Transporter: 0, Partner: 0, Warehouse: 0 });
+  const [counts, setCounts] = useState({ Seller: 0, Buyer: 0, Financier: 0, Transporter: 0, Partner: 0, Warehouse: 0, Excluded: 0 });
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -46,6 +46,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           supabase.from('directory_leads').select('id', { count: 'estimated', head: true }).eq('agrowlink_role', r)
         ),
         supabase.from('warehouses').select('id', { count: 'estimated', head: true }),
+        supabase.from('excluded_directory_leads').select('id', { count: 'estimated', head: true }),
       ]);
       setCounts({
         Seller: results[0].count || 0,
@@ -54,6 +55,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         Transporter: results[3].count || 0,
         Partner: results[4].count || 0,
         Warehouse: results[5].count || 0,
+        Excluded: results[6]?.count || 0,
       });
     } catch (err) {
       console.error('Failed to load directory counts:', err);
@@ -78,6 +80,24 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         const { data, count, error } = await query
           .order('state', { ascending: true })
           .order('name', { ascending: true })
+          .range(from, to);
+        if (error) throw error;
+        setItems(Array.isArray(data) ? data : []);
+        setTotalCount(count || 0);
+      } else if (activeTab === 'Excluded') {
+        let query = supabase
+          .from('excluded_directory_leads')
+          .select('*', { count: 'estimated' });
+        if (stateFilter !== 'all') query = query.eq('state', stateFilter);
+        if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
+        if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
+        if (q) {
+          query = query.or(
+            `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,fail_reasons.ilike.%${q}%`
+          );
+        }
+        const { data, count, error } = await query
+          .order('organisation_name', { ascending: true })
           .range(from, to);
         if (error) throw error;
         setItems(Array.isArray(data) ? data : []);
@@ -150,6 +170,37 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           Capacity: `${w.capacity_total || 0} ${w.unit || 'MT'}`,
           Type: w.is_cold_storage ? 'Cold Storage' : 'Dry Storage',
         }));
+      } else if (activeTab === 'Excluded') {
+        let query = supabase
+          .from('excluded_directory_leads')
+          .select('id, organisation_name, agrowlink_role, category, state, district, address, commodities, registration_number, contact_name, phone, email, priority, onboarding_status, fail_reasons');
+        if (stateFilter !== 'all') query = query.eq('state', stateFilter);
+        if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
+        if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
+        if (q) {
+          query = query.or(
+            `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,fail_reasons.ilike.%${q}%`
+          );
+        }
+        const { data, error } = await query.order('organisation_name', { ascending: true }).limit(5000);
+        if (error) throw error;
+        rows = (data || []).map((l) => ({
+          ID: l.id,
+          'Organisation Name': l.organisation_name,
+          Role: l.agrowlink_role || '',
+          Category: l.category || '',
+          State: l.state || '',
+          District: l.district || '',
+          Address: l.address || '',
+          Commodities: l.commodities || '',
+          'Registration No': l.registration_number || '',
+          'Contact Name': l.contact_name || '',
+          Phone: l.phone || '',
+          Email: l.email || '',
+          Priority: l.priority || '',
+          Status: l.onboarding_status || 'directory',
+          'Excluded Reason': l.fail_reasons || '',
+        }));
       } else {
         let query = supabase
           .from('directory_leads')
@@ -218,8 +269,9 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
 
   const handleUpdateOnboardingStatus = async (leadId, nextStatus) => {
     try {
+      const table = activeTab === 'Excluded' ? 'excluded_directory_leads' : 'directory_leads';
       const { error } = await supabase
-        .from('directory_leads')
+        .from(table)
         .update({ onboarding_status: nextStatus, updated_at: new Date().toISOString() })
         .eq('id', leadId);
       if (error) throw error;
@@ -242,7 +294,30 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
               Manage outreach, contact details, and credential onboarding for {counts.Seller + counts.Buyer + counts.Financier + counts.Transporter + counts.Partner + counts.Warehouse} organisations.
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <Button
+              variant={activeTab === 'Excluded' ? 'primary' : 'outline'}
+              size="sm"
+              onClick={() => {
+                if (activeTab === 'Excluded') {
+                  setActiveTab('Seller');
+                  setStateFilter('Tamil Nadu');
+                } else {
+                  setActiveTab('Excluded');
+                  setStateFilter('all');
+                }
+                setCurrentPage(1);
+              }}
+              icon={AlertTriangle}
+              iconPosition="left"
+              className={`text-xs font-bold cursor-pointer ${
+                activeTab === 'Excluded'
+                  ? 'bg-amber-600 hover:bg-amber-700 text-white border-amber-600'
+                  : 'border-amber-500 text-amber-700 hover:bg-amber-50'
+              }`}
+            >
+              Excluded{counts.Excluded > 0 ? ` (${counts.Excluded})` : ''}
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -408,6 +483,11 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                             <span className="block text-[10px] font-normal text-[#566861] mt-0.5">
                               {activeTab === 'Warehouse' ? item.id : `${item.id} • ${item.category || ''}`}
                             </span>
+                            {activeTab === 'Excluded' && item.fail_reasons && (
+                              <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-medium">
+                                {item.fail_reasons}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -512,6 +592,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           onClose={() => setSelectedItem(null)}
           item={selectedItem}
           isWarehouse={activeTab === 'Warehouse'}
+          tableName={activeTab === 'Excluded' ? 'excluded_directory_leads' : 'directory_leads'}
           onUpdated={(updated) => {
             setSelectedItem(updated);
             setItems((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
