@@ -7,7 +7,7 @@ import Pagination from '../../components/ui/Pagination';
 import SearchableSelect from '../../components/ui/SearchableSelect';
 import DirectoryBulkUploadModal from '../../components/admin/DirectoryBulkUploadModal';
 import DirectoryDetailModal from '../../components/admin/DirectoryDetailModal';
-import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload, Landmark, Truck } from 'lucide-react';
+import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload, Download, Landmark, Truck } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../context/ToastContext';
 
@@ -34,6 +34,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const [currentPage, setCurrentPage] = useState(1);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState(null);
+  const [exporting, setExporting] = useState(false);
   const pageSize = 10;
 
   const loadCounts = async () => {
@@ -120,6 +121,95 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const paginatedItems = items;
 
+  const handleExportExcel = async () => {
+    setExporting(true);
+    try {
+      const q = searchQuery.trim();
+      let rows = [];
+      if (activeTab === 'Warehouse') {
+        let query = supabase
+          .from('warehouses')
+          .select('id, name, operator_name, state, district, address, capacity_total, unit, is_cold_storage');
+        if (stateFilter !== 'all') query = query.eq('state', stateFilter);
+        if (q) query = query.or(`name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,operator_name.ilike.%${q}%`);
+        const { data, error } = await query.order('state', { ascending: true }).order('name', { ascending: true }).limit(5000);
+        if (error) throw error;
+        rows = (data || []).map((w) => ({
+          ID: w.id,
+          'Facility Name': w.name,
+          Operator: w.operator_name || '',
+          State: w.state || '',
+          District: w.district || '',
+          Address: w.address || '',
+          Capacity: `${w.capacity_total || 0} ${w.unit || 'MT'}`,
+          Type: w.is_cold_storage ? 'Cold Storage' : 'Dry Storage',
+        }));
+      } else {
+        let query = supabase
+          .from('directory_leads')
+          .select('id, organisation_name, agrowlink_role, category, state, district, address, commodities, registration_number, contact_name, phone, email, priority, onboarding_status')
+          .eq('agrowlink_role', activeTab);
+        if (stateFilter !== 'all') query = query.eq('state', stateFilter);
+        if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
+        if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
+        if (q) {
+          query = query.or(
+            `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
+          );
+        }
+        const { data, error } = await query.order('state', { ascending: true }).order('organisation_name', { ascending: true }).limit(5000);
+        if (error) throw error;
+        rows = (data || []).map((l) => ({
+          ID: l.id,
+          'Organisation Name': l.organisation_name,
+          Role: l.agrowlink_role,
+          Category: l.category || '',
+          State: l.state || '',
+          District: l.district || '',
+          Address: l.address || '',
+          Commodities: l.commodities || '',
+          'Registration No': l.registration_number || '',
+          'Contact Name': l.contact_name || '',
+          Phone: l.phone || '',
+          Email: l.email || '',
+          Priority: l.priority || '',
+          Status: l.onboarding_status || 'directory',
+        }));
+      }
+
+      if (rows.length === 0) {
+        toast.error('No records to export for current filters.');
+        return;
+      }
+
+      const headers = Object.keys(rows[0]);
+      const csvLines = [
+        headers.join(','),
+        ...rows.map((r) =>
+          headers
+            .map((h) => `"${String(r[h] ?? '').replace(/"/g, '""')}"`)
+            .join(',')
+        ),
+      ];
+      const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const safeState = stateFilter === 'all' ? 'AllStates' : stateFilter.replace(/\s+/g, '_');
+      a.href = url;
+      a.download = `AgrowLink_${activeTab}_${safeState}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success(`Exported ${rows.length} ${activeTab} records to Excel (CSV).`);
+    } catch (err) {
+      console.error('Export failed:', err);
+      toast.error(err?.message || 'Failed to export Excel.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const handleUpdateOnboardingStatus = async (leadId, nextStatus) => {
     try {
       const { error } = await supabase
@@ -146,16 +236,29 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
               Manage outreach, contact details, and credential onboarding for {counts.Seller + counts.Buyer + counts.Financier + counts.Transporter + counts.Partner + counts.Warehouse} organisations.
             </p>
           </div>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => setIsBulkModalOpen(true)}
-            icon={Upload}
-            iconPosition="left"
-            className="text-xs font-bold bg-[#0B3326] hover:bg-[#144B3A] text-white shrink-0 cursor-pointer"
-          >
-            Bulk Import Excel
-          </Button>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExportExcel}
+              disabled={exporting}
+              icon={Download}
+              iconPosition="left"
+              className="text-xs font-bold border-[#0B3326] text-[#0B3326] hover:bg-[#F2FBF6] cursor-pointer"
+            >
+              {exporting ? 'Exporting...' : 'Download Excel'}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => setIsBulkModalOpen(true)}
+              icon={Upload}
+              iconPosition="left"
+              className="text-xs font-bold bg-[#0B3326] hover:bg-[#144B3A] text-white cursor-pointer"
+            >
+              Bulk Import Excel
+            </Button>
+          </div>
         </div>
 
         {/* 6 Tabs */}
