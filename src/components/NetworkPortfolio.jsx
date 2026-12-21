@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Building2, Users, Warehouse, Handshake, MapPin, Package, ArrowRight, Landmark, Truck } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -19,6 +19,7 @@ export default function NetworkPortfolio({ onJoin }) {
   const [stats, setStats] = useState({ sellers: 747, buyers: 880, partners: 147, warehouses: 444, total: 2218, states_count: 35 });
   const [selectedRole, setSelectedRole] = useState('all');
   const [topItems, setTopItems] = useState(FALLBACK_TOP_10);
+  const roleCacheRef = useRef({});
 
   useEffect(() => {
     supabase.rpc('get_public_network_stats').then(({ data }) => {
@@ -29,6 +30,10 @@ export default function NetworkPortfolio({ onJoin }) {
   }, []);
 
   useEffect(() => {
+    if (roleCacheRef.current[selectedRole]) {
+      setTopItems(roleCacheRef.current[selectedRole]);
+      return;
+    }
     supabase
       .rpc('get_public_network_directory', {
         p_role: selectedRole,
@@ -40,7 +45,11 @@ export default function NetworkPortfolio({ onJoin }) {
       .then(({ data, error }) => {
         if (!error && Array.isArray(data) && data.length > 0) {
           const filtered = data.filter((item) => item.agrowlink_role !== 'Partner');
-          if (filtered.length > 0) setTopItems(filtered.slice(0, 10));
+          if (filtered.length > 0) {
+            const top10 = filtered.slice(0, 10);
+            roleCacheRef.current[selectedRole] = top10;
+            setTopItems(top10);
+          }
         }
       })
       .catch(() => {});

@@ -28,6 +28,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const [counts, setCounts] = useState({ Seller: 0, Buyer: 0, Financier: 0, Transporter: 0, Partner: 0, Warehouse: 0 });
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [stateFilter, setStateFilter] = useState('Tamil Nadu');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -64,12 +65,12 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
     try {
       const from = (currentPage - 1) * pageSize;
       const to = from + pageSize - 1;
-      const q = searchQuery.trim();
+      const q = debouncedSearch.trim();
 
       if (activeTab === 'Warehouse') {
         let query = supabase
           .from('warehouses')
-          .select('id, name, operator_name, state, district, address, capacity_total, unit, is_cold_storage, remarks', { count: 'exact' });
+          .select('id, name, operator_name, state, district, address, capacity_total, unit, is_cold_storage, remarks', { count: 'estimated' });
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (q) {
           query = query.or(`name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,operator_name.ilike.%${q}%`);
@@ -84,7 +85,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
       } else {
         let query = supabase
           .from('directory_leads')
-          .select('*', { count: 'exact' })
+          .select('*', { count: 'estimated' })
           .eq('agrowlink_role', activeTab);
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
@@ -110,12 +111,17 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   };
 
   useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
     loadCounts();
   }, []);
 
   useEffect(() => {
     loadDirectory();
-  }, [activeTab, stateFilter, priorityFilter, statusFilter, searchQuery, currentPage]);
+  }, [activeTab, stateFilter, priorityFilter, statusFilter, debouncedSearch, currentPage]);
 
   const availableStates = INDIAN_STATES;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
