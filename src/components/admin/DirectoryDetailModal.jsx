@@ -56,10 +56,8 @@ export default function DirectoryDetailModal({ isOpen, onClose, item, isWarehous
           contact_name: form.contact_name || null,
           phone: form.phone || null,
           email: form.email || null,
-          website: form.website || null,
           logo_url: form.logo_url || null,
           onboarding_status: form.onboarding_status || 'directory',
-          remarks: form.remarks || null,
         };
         const { error } = await supabase.from('directory_leads').update(payload).eq('id', item.id);
         if (error) throw error;
@@ -260,9 +258,7 @@ export default function DirectoryDetailModal({ isOpen, onClose, item, isWarehous
               {renderField('Contact Person', 'contact_name')}
               {renderField('Phone Number', 'phone')}
               {renderField('Email Address', 'email')}
-              {renderField('Website', 'website', { isLink: true })}
               {renderField('Logo URL', 'logo_url', { isLink: true })}
-              {renderField('Remarks / Notes', 'remarks', { type: 'textarea', fullWidth: true })}
             </>
           )}
         </div>
