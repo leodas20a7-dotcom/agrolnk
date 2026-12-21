@@ -41,9 +41,9 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
       const roles = ['Seller', 'Buyer', 'Financier', 'Transporter', 'Partner'];
       const results = await Promise.all([
         ...roles.map((r) =>
-          supabase.from('directory_leads').select('id', { count: 'exact', head: true }).eq('agrowlink_role', r)
+          supabase.from('directory_leads').select('id', { count: 'estimated', head: true }).eq('agrowlink_role', r)
         ),
-        supabase.from('warehouses').select('id', { count: 'exact', head: true }),
+        supabase.from('warehouses').select('id', { count: 'estimated', head: true }),
       ]);
       setCounts({
         Seller: results[0].count || 0,
