@@ -247,11 +247,11 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         </Card>
 
         {/* Top Pagination Bar */}
-        {!loading && filteredItems.length > 0 && (
+        {!loading && totalCount > 0 && (
           <Pagination
             currentPage={currentPage}
             totalPages={totalPages}
-            totalItems={filteredItems.length}
+            totalItems={totalCount}
             itemsPerPage={pageSize}
             onPageChange={setCurrentPage}
           />
