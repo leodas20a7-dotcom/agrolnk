@@ -80,11 +80,11 @@ export default function Footer({ onNavigate, onScrollToSection }) {
 
             <div className="pt-2 space-y-1.5 text-xs text-white/70">
               <a
-                href="mailto:chid@agrowlink.in"
+                href="mailto:support@agrowlink.in"
                 className="flex items-center gap-2 hover:text-white transition-colors w-fit"
               >
                 <Mail className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
-                <span>chid@agrowlink.in</span>
+                <span>support@agrowlink.in</span>
               </a>
               <a
                 href="tel:+919585543555"
