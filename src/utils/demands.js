@@ -4,6 +4,7 @@ import { calculateOrderFinancials } from './commission';
 import { computePricingBreakdown } from './pricingUnits';
 import { broadcastDataChange } from './syncChannel';
 import { createDelivery } from './deliveries';
+import { invalidateCache } from './requestCache';
 
 const LOCAL_STORAGE_DEMANDS_KEY = 'agrolnk_buyer_demands_v1';
 const LOCAL_STORAGE_OFFERS_KEY = 'agrolnk_demand_offers_v1';
@@ -121,7 +122,7 @@ export async function createBuyerDemand(demandData) {
     .single();
 
   if (error || !data) {
-    throw new Error(error?.message || 'Failed to publish buyer requirement to server.');
+    throw new Error(error?.message || 'Could not post your demand right now. Please try again.');
   }
 
   return data;
@@ -201,7 +202,7 @@ export async function submitDemandOffer(offerData) {
   });
 
   if (error || !data) {
-    throw new Error(error?.message || 'Failed to submit supply offer.');
+    throw new Error(error?.message || 'Could not submit your offer. Please check your details and try again.');
   }
 
   return data;
@@ -465,7 +466,8 @@ export async function acceptDemandOffer(demandId, offer) {
         status: 'transport_requested',
       });
     } catch (delErr) {
-      console.warn('Offline delivery RFQ fallback notice:', delErr);
+      console.error('Delivery RFQ creation error in acceptDemandOffer:', delErr);
+      throw new Error('Offer accepted, but creating the transport request failed. Please refresh and contact support.');
     }
   }
 
@@ -537,7 +539,7 @@ export async function placeDemandBid(demandId, farmerId, farmerName, bidAmount, 
   });
 
   if (error || !updated) {
-    throw new Error(error?.message || 'Failed to place reverse bid.');
+    throw new Error(error?.message || 'Could not place your bid. Please refresh and try again.');
   }
 
   return updated;
@@ -589,7 +591,7 @@ export async function closeBuyerDemand(demandId) {
     throw fetchErr || new Error('Demand not found.');
   }
   if (existing.status !== 'open') {
-    throw new Error(`Cannot close demand: current status is "${existing.status}".`);
+    throw new Error(`This demand cannot be cancelled because it is already ${existing.status}.`);
   }
 
   const { data, error } = await supabase
