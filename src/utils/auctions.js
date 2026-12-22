@@ -409,7 +409,7 @@ export async function placeBid(arg1, arg2, arg3, arg4) {
       return fresh;
     }
 
-    throw new Error('Bid placement was not acknowledged by the auction exchange.');
+    throw new Error('Your bid could not be confirmed. Please refresh and try again.');
   } catch (err) {
     console.error('Error placing bid:', err);
     throw err;

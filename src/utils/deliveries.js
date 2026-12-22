@@ -1043,7 +1043,7 @@ export async function declineTransportPrice(deliveryId) {
       throw new Error('Cannot reset a freight quote after Freight Escrow is already locked.');
     }
     if (activeUser?.role && activeUser.role !== 'admin') {
-      throw new Error('Freight quotes are competitively ranked automatically for the Buyer.');
+      throw new Error('Freight quotes are automatically ranked for the buyer. To cancel your offer, please use Withdraw Quote.');
     }
 
     const { data, error } = await supabase
@@ -1146,7 +1146,11 @@ export async function confirmTransporterDropoffWithOtp(deliveryId, inputOtp) {
 
     if (rpcErr) {
       console.error('RPC verify_transporter_delivery_dropoff_atomic error:', rpcErr);
-      throw new Error(rpcErr.message || 'Invalid Delivery Handover PIN. Please confirm the code with the recipient buyer.');
+      const msg = String(rpcErr.message || '').toLowerCase();
+      if (msg.includes('invalid') || msg.includes('mismatch') || msg.includes('otp') || msg.includes('pin')) {
+        throw new Error('Incorrect 4-digit Delivery PIN. Please double-check the code with the buyer.');
+      }
+      throw new Error('Could not verify Delivery PIN right now. Please try again or contact support.');
     }
 
     // Refresh updated delivery record
@@ -1174,7 +1178,8 @@ export async function confirmBuyerReceipt(deliveryId) {
       .single();
 
     if (error) {
-      console.warn('Supabase delivery update note in confirmBuyerReceipt:', error);
+      console.error('Supabase delivery update error in confirmBuyerReceipt:', error);
+      throw new Error('Could not confirm delivery receipt. Please refresh and try again.');
     }
 
     // Auto-sync linked order in orders table to 'delivered' via atomic RPC (escrow remains securely held until Admin Call Verification)
@@ -1212,7 +1217,8 @@ export async function confirmBuyerReceipt(deliveryId) {
         }
       }
     } catch (orderSyncErr) {
-      console.warn('Linked order auto-sync notice:', orderSyncErr);
+      console.error('Linked order auto-sync error:', orderSyncErr);
+      throw new Error('Delivery was marked delivered, but syncing the order status failed. Please refresh and contact support if it stays in transit.');
     }
 
     if (typeof window !== 'undefined') {
@@ -1339,7 +1345,8 @@ export async function updateDeliveryStatus(deliveryId, newStatus) {
         }
       }
     } catch (orderSyncErr) {
-      console.warn('Linked order auto-sync notice:', orderSyncErr);
+      console.error('Linked order auto-sync error:', orderSyncErr);
+      throw new Error('Delivery was marked delivered, but syncing the order status failed. Please refresh and contact support if it stays in transit.');
     }
 
     return emitDeliveryUpdated(mapDeliveryFromDb(data));

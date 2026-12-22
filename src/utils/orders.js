@@ -936,10 +936,7 @@ export async function createOrder(orderData) {
  */
 export async function completeBuyerOrderWithFreightPayment(orderId, paymentData = {}) {
   try {
-    const allOrders = await getOrders();
-    const existingOrder = allOrders.find(
-      (o) => o.id === orderId || o.orderNumber === orderId
-    );
+    const existingOrder = await getOrderById(orderId);
 
     const resolvedOrderId = existingOrder?.id || orderId;
     const liveDelivery = await getDeliveryForOrder(existingOrder?.orderNumber || resolvedOrderId);
@@ -955,7 +952,7 @@ export async function completeBuyerOrderWithFreightPayment(orderId, paymentData 
 
     if (!(serverFreightAmount > 0)) {
       throw new Error(
-        'Cannot complete combined escrow checkout before a verified transporter freight quote (> ₹0) is recorded.'
+        'Please wait for a transporter freight quote before completing payment.'
       );
     }
 
@@ -973,7 +970,7 @@ export async function completeBuyerOrderWithFreightPayment(orderId, paymentData 
         : 'direct_razorpay';
 
     if (normalizedRpcPaymentMode === 'direct_razorpay' && !paymentData?.verified) {
-      throw new Error('Server payment gateway verification is required before locking escrow.');
+      throw new Error('Payment verification is pending. If money was deducted, please wait a moment and refresh.');
     }
 
     // 1. Authoritative Server-Side Atomic RPC (Never allows client-side funding bypass)
@@ -995,7 +992,7 @@ export async function completeBuyerOrderWithFreightPayment(orderId, paymentData 
     if (rpcErr || !rpcRes?.success) {
       throw new Error(
         rpcErr?.message ||
-          'Combined escrow lock rejected by server security policy. Payment verification required.'
+          'Could not lock escrow payment. Please retry or contact support.'
       );
     }
 
@@ -1679,7 +1676,7 @@ export async function adminVerifyAndReleaseOrderEscrow({
     });
 
     if (rpcErr || !rpcData?.success) {
-      throw new Error(rpcErr?.message || 'Escrow release rejected by server security policy.');
+      throw new Error(rpcErr?.message || 'Could not release escrow payout. Please verify the order is delivered and not disputed, then try again.');
     }
 
     const freshOrder = await getOrderById(orderId);

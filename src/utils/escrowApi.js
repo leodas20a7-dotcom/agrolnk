@@ -33,6 +33,7 @@ function mapOrderRowToEscrowTxn(row) {
   const fin = calculateOrderFinancials(Number(row.total_amount || 0));
   const escrowState = String(row.escrow_status || 'pending').toLowerCase();
   const isSettled = escrowState === 'released' || row.status === 'completed';
+  const isDisputed = escrowState === 'disputed';
   const isLocked = ['funded', 'escrow_secured', 'escrow_locked', 'locked', 'held', 'disputed'].includes(escrowState);
 
   if (!isSettled && !isLocked) return null;
@@ -41,7 +42,7 @@ function mapOrderRowToEscrowTxn(row) {
     id: row.payment_id ? `TXN_${row.payment_id}` : `TXN_${row.id}`,
     orderId: row.id,
     orderNumber: row.order_number,
-    type: isSettled ? 'SETTLEMENT' : 'DEPOSIT',
+    type: isSettled ? 'SETTLEMENT' : isDisputed ? 'DISPUTE_HOLD' : 'DEPOSIT',
     commodity: `${row.commodity || 'Produce'}${row.variety ? ` (${row.variety})` : ''}`,
     buyerName: row.buyer_name || 'Buyer',
     farmerName: row.farmer_name || 'Producer',
@@ -51,14 +52,16 @@ function mapOrderRowToEscrowTxn(row) {
     sellerFee: Number(row.seller_fee_amount ?? fin.sellerFee),
     netFarmerPayout: Number(row.net_seller_amount ?? fin.netSellerReceivable),
     platformRevenue: Number(row.platform_commission_amount ?? fin.totalPlatformCommission),
-    status: isSettled ? 'SETTLED_TO_FARMER' : 'LOCKED_IN_ESCROW',
+    status: isSettled ? 'SETTLED_TO_FARMER' : isDisputed ? 'DISPUTED_HOLD' : 'LOCKED_IN_ESCROW',
     utrNumber: row.bank_utr || row.razorpay_payment_id || null,
-    disbursementUtr: isSettled ? (row.bank_utr || row.razorpay_transfer_id || null) : null,
+    disbursementUtr: isSettled ? (row.disbursement_utr || row.razorpay_transfer_id || null) : null,
     paymentMode: row.payment_method || row.payment_mode || 'Razorpay / Escrow VAN',
     timestamp: row.disbursed_at || row.updated_at || row.created_at,
     settledAt: row.disbursed_at || null,
     milestone: isSettled
       ? 'Delivery Verified — Payout Settled to Farmer Bank A/C'
+      : isDisputed
+      ? 'Quality Dispute Under Review — Escrow Frozen'
       : 'Inward Deposit Confirmed — 100% Locked in Tripartite Escrow',
   };
 }
