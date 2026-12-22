@@ -447,7 +447,7 @@ export async function underwriteFinancingRequest(requestIdOrObj, approvalDataOrS
       if (!rejRpcErr) {
         rpcHandled = true;
       } else if (rejRpcErr.code !== 'PGRST202' && !String(rejRpcErr.message || '').includes('reject_or_cancel_financing_request_atomic')) {
-        throw new Error(rejRpcErr.message || 'Server rejected financing status update.');
+        throw new Error(rejRpcErr.message || 'Could not update financing request status. Please refresh and try again.');
       }
     } else if (rpcLookupId && (nextStatus === 'offer_received' || (nextStatus === 'approved' && !approvalData.marginPaid))) {
       const offerAmt = Number(approvalData.offeredAmount || approvalData.approvedAmount || reqObj?.requestedAmount || 0);
@@ -462,7 +462,7 @@ export async function underwriteFinancingRequest(requestIdOrObj, approvalDataOrS
         if (!offRpcErr) {
           rpcHandled = true;
         } else if (offRpcErr.code !== 'PGRST202' && !String(offRpcErr.message || '').includes('submit_financier_offer_atomic')) {
-          throw new Error(offRpcErr.message || 'Server rejected loan underwriting offer.');
+          throw new Error(offRpcErr.message || 'Could not submit loan terms. Please check your entries and try again.');
         }
       }
     } else if (rpcLookupId && nextStatus === 'borrower_accepted') {
@@ -473,7 +473,7 @@ export async function underwriteFinancingRequest(requestIdOrObj, approvalDataOrS
       if (!accRpcErr) {
         rpcHandled = true;
       } else if (accRpcErr.code !== 'PGRST202' && !String(accRpcErr.message || '').includes('accept_financier_offer_atomic')) {
-        throw new Error(accRpcErr.message || 'Server rejected borrower term acceptance.');
+        throw new Error(accRpcErr.message || 'Could not confirm loan term acceptance. Please refresh and try again.');
       }
     }
 
@@ -723,7 +723,7 @@ export async function submitFinancierOffer(requestOrId, offerData = {}) {
         financierEmail: offerData.financierEmail || null,
       });
     }
-    throw new Error(rpcErr.message || 'Server rejected financing offer submission.');
+    throw new Error(rpcErr.message || 'Could not submit your loan offer. Please check the amount and rate, then try again.');
   }
 
   if (typeof window !== 'undefined') {
@@ -754,7 +754,7 @@ export async function acceptFinancierOffer(requestOrId, acceptanceNotes = '') {
         reviewNotes: acceptanceNotes || 'Borrower accepted terms. Ready for escrow disbursement.',
       });
     }
-    throw new Error(rpcErr.message || 'Server rejected financing offer acceptance.');
+    throw new Error(rpcErr.message || 'Could not accept this loan offer. It may have changed or expired.');
   }
 
   if (typeof window !== 'undefined') {
@@ -802,7 +802,7 @@ export async function disburseAcceptedLoan(requestId, paymentData = {}) {
         financierEmail: paymentData.financierEmail,
       });
     }
-    throw new Error(rpcErr.message || 'Server rejected loan disbursement.');
+    throw new Error(rpcErr.message || 'Could not complete loan disbursement. Please verify your liquidity balance and try again.');
   }
 
   if (rpcRes?.liquidity_pool && paymentData.financierId) {
@@ -824,7 +824,7 @@ export async function disburseAcceptedLoan(requestId, paymentData = {}) {
 export async function repayFinancingLoan(requestId, repaymentDetails = {}) {
   try {
     if (!repaymentDetails?.verified) {
-      throw new Error('Security Policy Violation: Loan repayment must be verified via the payment gateway before settling or releasing collateral.');
+      throw new Error('Loan repayment must be completed through the verified payment gateway before settling or releasing collateral.');
     }
 
     const all = await getFinancingRequests();
@@ -847,7 +847,7 @@ export async function repayFinancingLoan(requestId, repaymentDetails = {}) {
       return matchedServer;
     }
 
-    throw new Error('Security Policy Violation: Loan repayment must be verified and settled by the server payment gateway.');
+    throw new Error('Loan repayment must be completed through the verified payment gateway.');
   } catch (err) {
     console.error('Error repaying financing loan:', err);
     throw err;
