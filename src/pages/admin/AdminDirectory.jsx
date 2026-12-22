@@ -125,6 +125,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
       }
     } catch (err) {
       console.error('Failed to load directory:', err);
+      toast.error('Could not load directory records. Please try again.');
     } finally {
       setLoading(false);
     }
