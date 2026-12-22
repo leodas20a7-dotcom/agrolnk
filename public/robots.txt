@@ -1,7 +1,4 @@
 User-agent: *
 Allow: /
-Disallow: /admin
-Disallow: /admin/
 
-Sitemap: https://agro-lnk.vercel.app/sitemap.xml
-
+Sitemap: https://www.agrowlink.in/sitemap.xml
