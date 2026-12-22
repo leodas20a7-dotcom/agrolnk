@@ -689,7 +689,8 @@ export async function arbitrateDispute(reportId, arbitrationData) {
         }
       }
     } catch (syncErr) {
-      console.warn('Order sync after arbitration notice:', syncErr);
+      console.error('Order sync after arbitration error:', syncErr);
+      throw new Error('Dispute decision saved, but syncing the order and escrow status failed. Please refresh and verify the order.');
     }
   }
 

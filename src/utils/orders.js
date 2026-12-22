@@ -2082,11 +2082,13 @@ export async function markOrderRefundedByAdmin(orderId, { refundUtr, refundAmoun
     }
 
     if (order.buyer_id) {
-      sendNotification(order.buyer_id, {
+      sendNotification({
+        recipientId: order.buyer_id,
+        recipientRole: 'buyer',
         title: `Refund Processed for Order #${order.order_number}`,
         message: `₹${Number(refundAmount ?? order.total_amount).toLocaleString('en-IN')} refunded (UTR: ${String(refundUtr).trim()}).`,
         type: 'escrow_refunded',
-        link: '/buyer/orders',
+        link: '/buyer-orders',
       }).catch(() => {});
     }
 
