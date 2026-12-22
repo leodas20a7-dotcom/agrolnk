@@ -100,6 +100,8 @@ export default function UserVerificationQueue({ currentUser, onNavigate }) {
       await loadKYC(false);
     } catch (err) {
       console.error('Failed to save VAN:', err);
+      setFeedbackIsError(true);
+      setFeedbackMessage(err?.message || 'Failed to save Virtual Account details. Please try again.');
     } finally {
       setVanSaving(false);
     }

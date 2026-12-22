@@ -107,8 +107,8 @@ export async function registerUser({ name, phone, email, password, role, state, 
           name: (name || '').trim(),
           phone: rawPhone,
           role: requestedRole,
-          state: (state || '').trim() || 'Tamil Nadu',
-          district: (district || '').trim() || 'Coimbatore',
+          state: (state || '').trim(),
+          district: (district || '').trim(),
           company_name: (companyName || '').trim(),
         },
       },
@@ -206,7 +206,9 @@ export async function registerUser({ name, phone, email, password, role, state, 
         resolvedRecord = data || newProfile;
       }
     } else {
-      resolvedRecord = newProfile;
+      // Email confirmation is enabled — session is null until user clicks the email link.
+      // Do NOT log them into an unauthenticated dashboard where RLS calls will fail.
+      throw new Error('Account created successfully! Please check your email inbox and click the confirmation link before signing in.');
     }
 
     const userObj = {
@@ -314,7 +316,7 @@ export async function loginUser({ email, password }) {
 
         throw new Error(
 
-          "We couldn't find an account registered with this mobile number. Please check the number or register."
+          'Incorrect mobile number or password. Please verify your credentials or try signing in with your email.'
 
         );
 
