@@ -32,6 +32,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const [stateFilter, setStateFilter] = useState('Tamil Nadu');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [contactFilter, setContactFilter] = useState('all'); // 'all' | 'phone_and_email' | 'phone' | 'email'
   const [currentPage, setCurrentPage] = useState(1);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState(null);
@@ -60,6 +61,19 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
     } catch (err) {
       console.error('Failed to load directory counts:', err);
     }
+  };
+
+  const applyContactFilter = (query) => {
+    if (contactFilter === 'phone_and_email') {
+      return query.not('phone', 'is', null).neq('phone', '').not('email', 'is', null).neq('email', '');
+    }
+    if (contactFilter === 'phone') {
+      return query.not('phone', 'is', null).neq('phone', '');
+    }
+    if (contactFilter === 'email') {
+      return query.not('email', 'is', null).neq('email', '');
+    }
+    return query;
   };
 
   const loadDirectory = async () => {
@@ -91,6 +105,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
         if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
+        query = applyContactFilter(query);
         if (q) {
           query = query.or(
             `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,fail_reasons.ilike.%${q}%`
@@ -110,6 +125,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
         if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
+        query = applyContactFilter(query);
         if (q) {
           query = query.or(
             `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
@@ -142,7 +158,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
 
   useEffect(() => {
     loadDirectory();
-  }, [activeTab, stateFilter, priorityFilter, statusFilter, debouncedSearch, currentPage]);
+  }, [activeTab, stateFilter, priorityFilter, statusFilter, contactFilter, debouncedSearch, currentPage]);
 
   const availableStates = INDIAN_STATES;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
@@ -178,6 +194,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
         if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
+        query = applyContactFilter(query);
         if (q) {
           query = query.or(
             `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,fail_reasons.ilike.%${q}%`
@@ -210,6 +227,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
         if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
+        query = applyContactFilter(query);
         if (q) {
           query = query.or(
             `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
@@ -424,6 +442,21 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                   onChange={(val) => { setStatusFilter(val); setCurrentPage(1); }}
                   placeholder="Outreach Status"
                   searchPlaceholder="Search status..."
+                  buttonClassName="bg-[#F8FAF8] py-2 text-xs"
+                />
+              </div>
+              <div className="w-full sm:w-48">
+                <SearchableSelect
+                  options={[
+                    { value: 'all', label: 'All Contacts' },
+                    { value: 'phone_and_email', label: 'Has Phone & Email' },
+                    { value: 'phone', label: 'Has Phone Only+' },
+                    { value: 'email', label: 'Has Email Only+' },
+                  ]}
+                  value={contactFilter}
+                  onChange={(val) => { setContactFilter(val); setCurrentPage(1); }}
+                  placeholder="Contact Info"
+                  searchPlaceholder="Filter contacts..."
                   buttonClassName="bg-[#F8FAF8] py-2 text-xs"
                 />
               </div>
