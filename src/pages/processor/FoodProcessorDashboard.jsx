@@ -883,7 +883,8 @@ export default function FoodProcessorDashboard({ currentUser, onNavigate, navSta
       <VerificationRequiredModal
         isOpen={isVerificationModalOpen}
         onClose={() => setIsVerificationModalOpen(false)}
-        role="buyer"
+        currentUser={user}
+        role="processor"
         onSubmitted={() => {
           setIsVerificationModalOpen(false);
           setCurrentKycStatus('pending');

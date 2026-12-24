@@ -291,12 +291,15 @@ export default function VerificationRequiredModal({
   isOpen,
   onClose,
   currentUser,
+  role: roleProp,
   actionName = 'post listings or trade',
   draftProduce = null,
   onSuccess,
+  onSubmitted,
 }) {
-  const checklist = useMemo(() => getRoleChecklist(currentUser?.role), [currentUser?.role]);
-  const roleLabel = useMemo(() => getRoleDisplayLabel(currentUser?.role), [currentUser?.role]);
+  const effectiveRole = roleProp || currentUser?.role || currentUser?.userRole || 'farmer';
+  const checklist = useMemo(() => getRoleChecklist(effectiveRole), [effectiveRole]);
+  const roleLabel = useMemo(() => getRoleDisplayLabel(effectiveRole), [effectiveRole]);
 
   const [docEntries, setDocEntries] = useState({});
   const [businessName, setBusinessName] = useState(
@@ -562,6 +565,7 @@ export default function VerificationRequiredModal({
       setSubmittedCount(uploadedDocuments.length);
       setIsSubmitted(true);
       if (onSuccess) onSuccess();
+      if (onSubmitted) onSubmitted();
     } catch (err) {
       console.error('Failed to submit verification:', err);
       setErrorMessage(err?.message || 'Failed to save submission. Please try again.');
@@ -579,11 +583,11 @@ export default function VerificationRequiredModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-7 border border-[#E5EDE8] shadow-2xl space-y-5 text-left animate-in fade-in zoom-in-95 duration-200">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-[#E5EDE8] sticky top-0 bg-white z-10">
-          <div className="flex items-center gap-2">
-            <div className="p-2 rounded-xl bg-amber-100 text-amber-800">
+      <div className="bg-white rounded-3xl max-w-xl w-full max-h-[88vh] flex flex-col overflow-hidden border border-[#E5EDE8] shadow-2xl text-left animate-in fade-in zoom-in-95 duration-200">
+        {/* Fixed Header */}
+        <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-[#E5EDE8] bg-white">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-amber-100 text-amber-800 shrink-0">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
@@ -596,15 +600,16 @@ export default function VerificationRequiredModal({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded-xl text-[#566861] hover:text-[#0B3326] cursor-pointer"
+            className="p-1.5 rounded-xl text-[#566861] hover:text-[#0B3326] hover:bg-[#F8FAF8] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {isSubmitted ? (
-          <div className="text-center py-6 space-y-3">
+          <div className="flex-1 overflow-y-auto px-6 py-8 text-center space-y-3">
             <div className="w-12 h-12 rounded-full bg-[#EBF5F0] text-[#10B981] flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-7 h-7" />
             </div>
@@ -642,174 +647,178 @@ export default function VerificationRequiredModal({
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-xs text-amber-900 space-y-1">
-              <span className="font-bold block">Why are multiple documents required?</span>
-              <p className="text-[11px] text-amber-800">
-                To prevent fraud and enable safe escrow payouts, please upload the required documents below before you can {actionName}. Accepted formats: PDF, PNG, JPG.
-              </p>
-            </div>
-
-            {errorMessage && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
-                <span>{errorMessage}</span>
+          <form onSubmit={handleSubmit} noValidate className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            {/* Scrollable Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
+              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-xs text-amber-900 space-y-1">
+                <span className="font-bold block">Why are multiple documents required?</span>
+                <p className="text-[11px] text-amber-800">
+                  To prevent fraud and enable safe escrow payouts, please upload the required documents below before you can {actionName}. Accepted formats: PDF, PNG, JPG.
+                </p>
               </div>
-            )}
 
-            {/* Entity / Business Name */}
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-[#14211D] flex items-center gap-1">
-                <span>Entity / Farm / Business Name</span>
-                <span className="text-red-500 font-bold">*</span>
-              </label>
-              <input
-                type="text"
-                value={businessName}
-                onChange={(e) => {
-                  setBusinessName(e.target.value);
-                  if (fieldErrors.businessName) {
-                    setFieldErrors((prev) => ({ ...prev, businessName: '' }));
-                  }
-                }}
-                placeholder="e.g. Vel Organic Farms Pvt Ltd"
-                className={`w-full px-3 py-2.5 rounded-xl bg-[#F8FAF8] border text-xs font-medium text-[#14211D] focus:outline-none focus:ring-2 ${
-                  fieldErrors.businessName
-                    ? 'border-red-500 focus:ring-red-500'
-                    : 'border-[#E5EDE8] focus:ring-[#10B981]'
-                }`}
-              />
-              {fieldErrors.businessName && (
-                <span className="text-[11px] text-red-600 font-semibold block mt-0.5">
-                  {fieldErrors.businessName}
-                </span>
+              {errorMessage && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+                  <span>{errorMessage}</span>
+                </div>
               )}
-            </div>
 
-            {/* Role-based Document Checklist */}
-            <div className="space-y-3">
-              {checklist.map((doc, idx) => {
-                const entry = docEntries[doc.key] || {};
-                const numErr = fieldErrors[`${doc.key}_number`];
-                const fileErr = fieldErrors[`${doc.key}_file`];
-                const isComplete = Boolean(entry.file && String(entry.number || '').trim());
+              {/* Entity / Business Name */}
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#14211D] flex items-center gap-1">
+                  <span>Entity / Farm / Business Name</span>
+                  <span className="text-red-500 font-bold">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={businessName}
+                  onChange={(e) => {
+                    setBusinessName(e.target.value);
+                    if (fieldErrors.businessName) {
+                      setFieldErrors((prev) => ({ ...prev, businessName: '' }));
+                    }
+                  }}
+                  placeholder="e.g. Vel Organic Farms Pvt Ltd"
+                  className={`w-full px-3 py-2.5 rounded-xl bg-[#F8FAF8] border text-xs font-medium text-[#14211D] focus:outline-none focus:ring-2 ${
+                    fieldErrors.businessName
+                      ? 'border-red-500 focus:ring-red-500'
+                      : 'border-[#E5EDE8] focus:ring-[#10B981]'
+                  }`}
+                />
+                {fieldErrors.businessName && (
+                  <span className="text-[11px] text-red-600 font-semibold block mt-0.5">
+                    {fieldErrors.businessName}
+                  </span>
+                )}
+              </div>
 
-                return (
-                  <div
-                    key={doc.key}
-                    className={`p-3.5 rounded-2xl border space-y-2.5 transition-colors ${
-                      numErr || fileErr
-                        ? 'bg-red-50/30 border-red-200'
-                        : isComplete
-                        ? 'bg-[#EBF5F0]/50 border-[#10B981]/40'
-                        : 'bg-[#F8FAF8] border-[#E5EDE8]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="w-5 h-5 rounded-full bg-white border border-[#E5EDE8] text-[10px] font-bold text-[#0B3326] flex items-center justify-center shrink-0">
-                          {isComplete ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981]" />
-                          ) : (
-                            idx + 1
-                          )}
-                        </span>
-                        <div>
-                          <div className="text-xs font-bold text-[#0B3326] flex items-center gap-1.5 flex-wrap">
-                            <span>{doc.label}</span>
-                            {doc.required ? (
-                              <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-red-100 text-red-700">
-                                Required
-                              </span>
+              {/* Role-based Document Checklist */}
+              <div className="space-y-3 pb-1">
+                {checklist.map((doc, idx) => {
+                  const entry = docEntries[doc.key] || {};
+                  const numErr = fieldErrors[`${doc.key}_number`];
+                  const fileErr = fieldErrors[`${doc.key}_file`];
+                  const isComplete = Boolean(entry.file && String(entry.number || '').trim());
+
+                  return (
+                    <div
+                      key={doc.key}
+                      className={`p-3.5 rounded-2xl border space-y-2.5 transition-colors ${
+                        numErr || fileErr
+                          ? 'bg-red-50/30 border-red-200'
+                          : isComplete
+                          ? 'bg-[#EBF5F0]/50 border-[#10B981]/40'
+                          : 'bg-[#F8FAF8] border-[#E5EDE8]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-white border border-[#E5EDE8] text-[10px] font-bold text-[#0B3326] flex items-center justify-center shrink-0">
+                            {isComplete ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981]" />
                             ) : (
-                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-gray-100 text-[#566861]">
-                                Optional
-                              </span>
+                              idx + 1
+                            )}
+                          </span>
+                          <div>
+                            <div className="text-xs font-bold text-[#0B3326] flex items-center gap-1.5 flex-wrap">
+                              <span>{doc.label}</span>
+                              {doc.required ? (
+                                <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-red-100 text-red-700">
+                                  Required
+                                </span>
+                              ) : (
+                                <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-gray-100 text-[#566861]">
+                                  Optional
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] text-[#566861]">{doc.helper}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <input
+                            type="text"
+                            value={entry.number || ''}
+                            onChange={(e) => {
+                              updateEntry(doc.key, { number: e.target.value });
+                              if (numErr) {
+                                setFieldErrors((prev) => ({ ...prev, [`${doc.key}_number`]: '' }));
+                              }
+                            }}
+                            placeholder={doc.placeholder}
+                            className={`w-full px-3 py-2 rounded-xl bg-white border text-xs font-medium text-[#14211D] focus:outline-none focus:ring-2 ${
+                              numErr
+                                ? 'border-red-400 focus:ring-red-400'
+                                : 'border-[#E5EDE8] focus:ring-[#10B981]'
+                            }`}
+                          />
+                          {numErr && (
+                            <span className="text-[10px] text-red-600 font-semibold block mt-0.5">
+                              {numErr}
+                            </span>
+                          )}
+                        </div>
+
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <label
+                              className={`flex-1 flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-dashed hover:border-[#10B981] cursor-pointer transition-colors min-w-0 ${
+                                fileErr ? 'border-red-400' : 'border-[#E5EDE8]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 text-[11px] min-w-0">
+                                {entry.fileName ? (
+                                  <FileText className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                                ) : (
+                                  <Upload className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                                )}
+                                <span className="text-[#566861] font-medium truncate">
+                                  {entry.fileName || 'Upload PDF / Image'}
+                                </span>
+                              </div>
+                              {entry.fileName && (
+                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0 ml-1">
+                                  {entry.fileFormat}
+                                </span>
+                              )}
+                              <input
+                                type="file"
+                                accept=".pdf,.png,.jpg,.jpeg"
+                                onChange={(e) => handleFileChange(doc.key, e)}
+                                className="hidden"
+                              />
+                            </label>
+                            {entry.fileName && (
+                              <button
+                                type="button"
+                                onClick={() => clearEntryFile(doc.key)}
+                                title="Remove file"
+                                className="p-2 rounded-xl bg-white border border-[#E5EDE8] text-[#566861] hover:text-red-600 hover:border-red-200 cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             )}
                           </div>
-                          <span className="text-[10px] text-[#566861]">{doc.helper}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <div>
-                        <input
-                          type="text"
-                          value={entry.number || ''}
-                          onChange={(e) => {
-                            updateEntry(doc.key, { number: e.target.value });
-                            if (numErr) {
-                              setFieldErrors((prev) => ({ ...prev, [`${doc.key}_number`]: '' }));
-                            }
-                          }}
-                          placeholder={doc.placeholder}
-                          className={`w-full px-3 py-2 rounded-xl bg-white border text-xs font-medium text-[#14211D] focus:outline-none focus:ring-2 ${
-                            numErr
-                              ? 'border-red-400 focus:ring-red-400'
-                              : 'border-[#E5EDE8] focus:ring-[#10B981]'
-                          }`}
-                        />
-                        {numErr && (
-                          <span className="text-[10px] text-red-600 font-semibold block mt-0.5">
-                            {numErr}
-                          </span>
-                        )}
-                      </div>
-
-                      <div>
-                        <div className="flex items-center gap-1.5">
-                          <label
-                            className={`flex-1 flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-dashed hover:border-[#10B981] cursor-pointer transition-colors ${
-                              fileErr ? 'border-red-400' : 'border-[#E5EDE8]'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 text-[11px] min-w-0">
-                              {entry.fileName ? (
-                                <FileText className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                              ) : (
-                                <Upload className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                              )}
-                              <span className="text-[#566861] font-medium truncate">
-                                {entry.fileName || 'Upload PDF / Image'}
-                              </span>
-                            </div>
-                            {entry.fileName && (
-                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0 ml-1">
-                                {entry.fileFormat}
-                              </span>
-                            )}
-                            <input
-                              type="file"
-                              accept=".pdf,.png,.jpg,.jpeg"
-                              onChange={(e) => handleFileChange(doc.key, e)}
-                              className="hidden"
-                            />
-                          </label>
-                          {entry.fileName && (
-                            <button
-                              type="button"
-                              onClick={() => clearEntryFile(doc.key)}
-                              title="Remove file"
-                              className="p-2 rounded-xl bg-white border border-[#E5EDE8] text-[#566861] hover:text-red-600 hover:border-red-200 cursor-pointer shrink-0"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                          {fileErr && (
+                            <span className="text-[10px] text-red-600 font-semibold block mt-0.5">
+                              {fileErr}
+                            </span>
                           )}
                         </div>
-                        {fileErr && (
-                          <span className="text-[10px] text-red-600 font-semibold block mt-0.5">
-                            {fileErr}
-                          </span>
-                        )}
                       </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="pt-2 flex items-center justify-end gap-2.5 sticky bottom-0 bg-white pb-1 border-t border-[#E5EDE8]">
+            {/* Fixed Footer */}
+            <div className="shrink-0 flex items-center justify-end gap-2.5 px-6 py-4 bg-white border-t border-[#E5EDE8]">
               <Button
                 type="button"
                 variant="ghost"
