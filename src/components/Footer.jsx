@@ -87,11 +87,11 @@ export default function Footer({ onNavigate, onScrollToSection }) {
                 <span>chid@agrowlink.in</span>
               </a>
               <a
-                href="tel:+919585543555"
+                href="tel:+918072557159"
                 className="flex items-center gap-2 hover:text-white transition-colors w-fit"
               >
                 <Phone className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
-                <span>+91 95855 43555</span>
+                <span>+91 80725 57159</span>
               </a>
               <div className="flex items-center gap-2 text-white/65">
                 <MapPin className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
