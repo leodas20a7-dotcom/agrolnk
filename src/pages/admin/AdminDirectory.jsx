@@ -65,13 +65,22 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
 
   const applyContactFilter = (query) => {
     if (contactFilter === 'phone_and_email') {
-      return query.not('phone', 'is', null).neq('phone', '').not('email', 'is', null).neq('email', '');
+      return query
+        .not('phone', 'is', null)
+        .neq('phone', '')
+        .neq('phone', 'Not Available')
+        .neq('phone', 'N/A')
+        .ilike('email', '%@%');
     }
     if (contactFilter === 'phone') {
-      return query.not('phone', 'is', null).neq('phone', '');
+      return query
+        .not('phone', 'is', null)
+        .neq('phone', '')
+        .neq('phone', 'Not Available')
+        .neq('phone', 'N/A');
     }
     if (contactFilter === 'email') {
-      return query.not('email', 'is', null).neq('email', '');
+      return query.ilike('email', '%@%');
     }
     return query;
   };
@@ -101,7 +110,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
       } else if (activeTab === 'Excluded') {
         let query = supabase
           .from('excluded_directory_leads')
-          .select('*', { count: 'estimated' });
+          .select('*', { count: contactFilter !== 'all' || Boolean(q) ? 'exact' : 'estimated' });
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
         if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
@@ -120,7 +129,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
       } else {
         let query = supabase
           .from('directory_leads')
-          .select('*', { count: 'estimated' });
+          .select('*', { count: contactFilter !== 'all' || Boolean(q) ? 'exact' : 'estimated' });
         if (activeTab !== 'All') query = query.eq('agrowlink_role', activeTab);
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
