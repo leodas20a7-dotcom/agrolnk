@@ -7,7 +7,7 @@ import Pagination from '../../components/ui/Pagination';
 import SearchableSelect from '../../components/ui/SearchableSelect';
 import DirectoryBulkUploadModal from '../../components/admin/DirectoryBulkUploadModal';
 import DirectoryDetailModal from '../../components/admin/DirectoryDetailModal';
-import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload, Download, Landmark, Truck, AlertTriangle } from 'lucide-react';
+import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload, Download, Landmark, Truck, AlertTriangle, Layers } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../context/ToastContext';
 
@@ -120,8 +120,8 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
       } else {
         let query = supabase
           .from('directory_leads')
-          .select('*', { count: 'estimated' })
-          .eq('agrowlink_role', activeTab);
+          .select('*', { count: 'estimated' });
+        if (activeTab !== 'All') query = query.eq('agrowlink_role', activeTab);
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
         if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
@@ -222,8 +222,8 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
       } else {
         let query = supabase
           .from('directory_leads')
-          .select('id, organisation_name, agrowlink_role, category, state, district, address, commodities, registration_number, contact_name, phone, email, priority, onboarding_status')
-          .eq('agrowlink_role', activeTab);
+          .select('id, organisation_name, agrowlink_role, category, state, district, address, commodities, registration_number, contact_name, phone, email, priority, onboarding_status');
+        if (activeTab !== 'All') query = query.eq('agrowlink_role', activeTab);
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
         if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
@@ -361,7 +361,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           </div>
         </div>
 
-        {/* 6 Tabs */}
+        {/* 7 Tabs */}
         <div className="flex flex-wrap gap-2">
           {[
             { id: 'Seller', label: `Sellers / FPOs (${counts.Seller})`, icon: Users },
@@ -370,6 +370,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
             { id: 'Transporter', label: `Transporters (${counts.Transporter})`, icon: Truck },
             { id: 'Partner', label: `Partners (${counts.Partner})`, icon: Handshake },
             { id: 'Warehouse', label: `Warehouses & Cold (${counts.Warehouse})`, icon: Warehouse },
+            { id: 'All', label: `All (${counts.Seller + counts.Buyer + counts.Financier + counts.Transporter + counts.Partner})`, icon: Layers },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -515,7 +516,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                               {activeTab === 'Warehouse' ? item.name : item.organisation_name}
                             </button>
                             <span className="block text-[10px] font-normal text-[#566861] mt-0.5">
-                              {activeTab === 'Warehouse' ? item.id : `${item.id} • ${item.category || ''}`}
+                              {activeTab === 'Warehouse' ? item.id : `${item.id}${activeTab === 'All' && item.agrowlink_role ? ` • ${item.agrowlink_role}` : ''} • ${item.category || ''}`}
                             </span>
                             {activeTab === 'Excluded' && item.fail_reasons && (
                               <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-medium">
