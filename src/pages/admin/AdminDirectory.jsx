@@ -7,7 +7,8 @@ import Pagination from '../../components/ui/Pagination';
 import SearchableSelect from '../../components/ui/SearchableSelect';
 import DirectoryBulkUploadModal from '../../components/admin/DirectoryBulkUploadModal';
 import DirectoryDetailModal from '../../components/admin/DirectoryDetailModal';
-import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload, Download, Landmark, Truck, AlertTriangle, Layers } from 'lucide-react';
+import CreateLeadLoginModal from '../../components/admin/CreateLeadLoginModal';
+import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload, Download, Landmark, Truck, AlertTriangle, Layers, KeyRound } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../context/ToastContext';
 
@@ -28,6 +29,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const [counts, setCounts] = useState({ Seller: 0, Buyer: 0, Financier: 0, Transporter: 0, Partner: 0, Warehouse: 0, Excluded: 0 });
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [loginModalLead, setLoginModalLead] = useState(null);
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [stateFilter, setStateFilter] = useState('Tamil Nadu');
   const [priorityFilter, setPriorityFilter] = useState('all');
@@ -595,6 +597,15 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                                 <CheckCircle2 className="w-3 h-3 mr-1" /> Onboarded
                               </Button>
                             )}
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setLoginModalLead(item)}
+                              className="text-[10px] py-1 px-2 border-[#0B3326]/30 text-[#0B3326] hover:bg-[#EBF5F0] cursor-pointer"
+                              title="Create login credentials directly (no email verification)"
+                            >
+                              <KeyRound className="w-3 h-3 mr-1" /> Create Login
+                            </Button>
                             {(item.onboarding_status === 'contacted' || item.onboarding_status === 'onboarded') && (
                               <Button
                                 variant="outline"
@@ -640,6 +651,22 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           onUpdated={(updated) => {
             setSelectedItem(updated);
             setItems((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
+          }}
+        />
+
+        <CreateLeadLoginModal
+          isOpen={Boolean(loginModalLead)}
+          lead={loginModalLead}
+          onClose={() => setLoginModalLead(null)}
+          onCreated={(leadId, newEmail) => {
+            setItems((prev) =>
+              prev.map((row) =>
+                row.id === leadId
+                  ? { ...row, onboarding_status: 'onboarded', email: newEmail }
+                  : row
+              )
+            );
+            toast.success('Direct login created! Email auto-confirmed.');
           }}
         />
       </div>
