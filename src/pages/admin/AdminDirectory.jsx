@@ -36,10 +36,11 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
     Excluded: 0,
     ExcludedMalformed: 0,
     ExcludedNoContact: 0,
+    ExcludedPartners: 0,
   });
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [excludedSubTab, setExcludedSubTab] = useState('malformed'); // 'malformed' | 'no_contact'
+  const [excludedSubTab, setExcludedSubTab] = useState('malformed'); // 'malformed' | 'no_contact' | 'partners'
   const [loginModalLead, setLoginModalLead] = useState(null);
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [stateFilter, setStateFilter] = useState('Tamil Nadu');
@@ -62,9 +63,11 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         supabase.from('warehouses').select('id', { count: 'estimated', head: true }),
         supabase.from('excluded_directory_leads').select('id', { count: 'estimated', head: true }),
         supabase.from('directory_leads_no_contact_backup').select('id', { count: 'estimated', head: true }),
+        supabase.from('directory_leads_partners_backup').select('id', { count: 'estimated', head: true }),
       ]);
       const malformedCount = results[6]?.count || 0;
       const noContactCount = results[7]?.count || 0;
+      const partnersExcludedCount = results[8]?.count || 0;
       setCounts({
         Seller: results[0].count || 0,
         Buyer: results[1].count || 0,
@@ -72,9 +75,10 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         Transporter: results[3].count || 0,
         Partner: results[4].count || 0,
         Warehouse: results[5].count || 0,
-        Excluded: malformedCount + noContactCount,
+        Excluded: malformedCount + noContactCount + partnersExcludedCount,
         ExcludedMalformed: malformedCount,
         ExcludedNoContact: noContactCount,
+        ExcludedPartners: partnersExcludedCount,
       });
     } catch (err) {
       console.error('Failed to load directory counts:', err);
@@ -127,8 +131,14 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         setTotalCount(count || 0);
       } else if (activeTab === 'Excluded') {
         const isNoContact = excludedSubTab === 'no_contact';
+        const isPartners = excludedSubTab === 'partners';
+        const excludedTable = isNoContact
+          ? 'directory_leads_no_contact_backup'
+          : isPartners
+            ? 'directory_leads_partners_backup'
+            : 'excluded_directory_leads';
         let query = supabase
-          .from(isNoContact ? 'directory_leads_no_contact_backup' : 'excluded_directory_leads')
+          .from(excludedTable)
           .select('*', { count: contactFilter !== 'all' || Boolean(q) ? 'exact' : 'estimated' });
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
@@ -138,7 +148,9 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           query = query.or(
             isNoContact
               ? `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%`
-              : `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,fail_reasons.ilike.%${q}%`
+              : isPartners
+                ? `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
+                : `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,fail_reasons.ilike.%${q}%`
           );
         }
         const { data, count, error } = await query
@@ -218,16 +230,30 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           Type: w.is_cold_storage ? 'Cold Storage' : 'Dry Storage',
         }));
       } else if (activeTab === 'Excluded') {
+        const isNoContact = excludedSubTab === 'no_contact';
+        const isPartners = excludedSubTab === 'partners';
+        const excludedTable = isNoContact
+          ? 'directory_leads_no_contact_backup'
+          : isPartners
+            ? 'directory_leads_partners_backup'
+            : 'excluded_directory_leads';
+        const selectCols = isNoContact || isPartners
+          ? 'id, organisation_name, agrowlink_role, category, state, district, address, commodities, registration_number, contact_name, phone, email, priority, onboarding_status'
+          : 'id, organisation_name, agrowlink_role, category, state, district, address, commodities, registration_number, contact_name, phone, email, priority, onboarding_status, fail_reasons';
         let query = supabase
-          .from('excluded_directory_leads')
-          .select('id, organisation_name, agrowlink_role, category, state, district, address, commodities, registration_number, contact_name, phone, email, priority, onboarding_status, fail_reasons');
+          .from(excludedTable)
+          .select(selectCols);
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
         if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
-        query = applyContactFilter(query);
+        if (!isNoContact) query = applyContactFilter(query);
         if (q) {
           query = query.or(
-            `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,fail_reasons.ilike.%${q}%`
+            isNoContact
+              ? `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%`
+              : isPartners
+                ? `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
+                : `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,fail_reasons.ilike.%${q}%`
           );
         }
         const { data, error } = await query.order('organisation_name', { ascending: true }).limit(5000);
@@ -318,7 +344,13 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
 
   const handleUpdateOnboardingStatus = async (leadId, nextStatus) => {
     try {
-      const table = activeTab === 'Excluded' ? 'excluded_directory_leads' : 'directory_leads';
+      const table = activeTab === 'Excluded'
+        ? (excludedSubTab === 'no_contact'
+            ? 'directory_leads_no_contact_backup'
+            : excludedSubTab === 'partners'
+              ? 'directory_leads_partners_backup'
+              : 'excluded_directory_leads')
+        : 'directory_leads';
       const { error } = await supabase
         .from(table)
         .update({ onboarding_status: nextStatus, updated_at: new Date().toISOString() })
@@ -424,6 +456,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
             {[
               { id: 'malformed', label: `Malformed / Duplicate / Missing Name (${counts.ExcludedMalformed})` },
               { id: 'no_contact', label: `Missing Phone & Email (${counts.ExcludedNoContact})` },
+              { id: 'partners', label: `Partners / Referrers (${counts.ExcludedPartners})` },
             ].map((sub) => (
               <button
                 key={sub.id}
@@ -689,7 +722,11 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           isWarehouse={activeTab === 'Warehouse'}
           tableName={
             activeTab === 'Excluded'
-              ? (excludedSubTab === 'no_contact' ? 'directory_leads_no_contact_backup' : 'excluded_directory_leads')
+              ? (excludedSubTab === 'no_contact'
+                  ? 'directory_leads_no_contact_backup'
+                  : excludedSubTab === 'partners'
+                    ? 'directory_leads_partners_backup'
+                    : 'excluded_directory_leads')
               : 'directory_leads'
           }
           onUpdated={(updated) => {
