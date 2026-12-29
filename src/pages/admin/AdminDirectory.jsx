@@ -398,7 +398,6 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
             { id: 'Buyer', label: `Buyers / Traders (${counts.Buyer})`, icon: Building2 },
             { id: 'Financier', label: `Financiers (${counts.Financier})`, icon: Landmark },
             { id: 'Transporter', label: `Transporters (${counts.Transporter})`, icon: Truck },
-            { id: 'Partner', label: `Partners (${counts.Partner})`, icon: Handshake },
             { id: 'Warehouse', label: `Warehouses & Cold (${counts.Warehouse})`, icon: Warehouse },
             { id: 'All', label: `All (${counts.Seller + counts.Buyer + counts.Financier + counts.Transporter + counts.Partner})`, icon: Layers },
           ].map((tab) => {
