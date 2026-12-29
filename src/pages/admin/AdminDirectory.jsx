@@ -399,7 +399,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
             { id: 'Financier', label: `Financiers (${counts.Financier})`, icon: Landmark },
             { id: 'Transporter', label: `Transporters (${counts.Transporter})`, icon: Truck },
             { id: 'Warehouse', label: `Warehouses & Cold (${counts.Warehouse})`, icon: Warehouse },
-            { id: 'All', label: `All (${counts.Seller + counts.Buyer + counts.Financier + counts.Transporter + counts.Partner})`, icon: Layers },
+            { id: 'All', label: `All (${counts.Seller + counts.Buyer + counts.Financier + counts.Transporter + counts.Partner + counts.Warehouse})`, icon: Layers },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
