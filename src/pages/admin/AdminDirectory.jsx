@@ -8,7 +8,7 @@ import SearchableSelect from '../../components/ui/SearchableSelect';
 import DirectoryBulkUploadModal from '../../components/admin/DirectoryBulkUploadModal';
 import DirectoryDetailModal from '../../components/admin/DirectoryDetailModal';
 import CreateLeadLoginModal from '../../components/admin/CreateLeadLoginModal';
-import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, CheckCircle2, Clock, Upload, Download, Landmark, Truck, AlertTriangle, Layers, KeyRound } from 'lucide-react';
+import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, Upload, Download, Landmark, Truck, AlertTriangle, Layers, KeyRound, ChevronDown } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../context/ToastContext';
 
@@ -365,7 +365,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
 
   return (
     <DashboardLayout currentUser={currentUser} onNavigate={onNavigate}>
-      <div className="space-y-6 text-left">
+      <div className="space-y-6 pb-24 text-left">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-extrabold text-[#0B3326] font-heading">
@@ -575,7 +575,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                     <th className="py-3 px-4">Location</th>
                     <th className="py-3 px-4">{activeTab === 'Warehouse' ? 'Capacity & Type' : 'Commodities & Reg'}</th>
                     <th className="py-3 px-4">{activeTab === 'Warehouse' ? 'Category' : 'Contact (Admin Only)'}</th>
-                    <th className="py-3 px-4 text-center">{activeTab === 'Warehouse' ? 'Status' : 'Outreach'}</th>
+                    <th className="py-3 px-4 w-[176px] whitespace-nowrap text-left">{activeTab === 'Warehouse' ? 'Status' : 'Outreach'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E5EDE8]">
@@ -639,59 +639,49 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                           </div>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-center">
+                      <td className="py-3 px-4 align-middle whitespace-nowrap">
                         {activeTab === 'Warehouse' ? (
                           <Badge variant="emerald" size="xs">Directory</Badge>
-                        ) : (
-                          <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                            <Badge
-                              variant={item.onboarding_status === 'onboarded' ? 'emerald' : item.onboarding_status === 'contacted' ? 'amber' : 'secondary'}
-                              size="xs"
-                            >
-                              {item.onboarding_status || 'directory'}
-                            </Badge>
-                            {item.onboarding_status !== 'contacted' && item.onboarding_status !== 'onboarded' && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => handleUpdateOnboardingStatus(item.id, 'contacted')}
-                                className="text-[10px] py-1 px-2 cursor-pointer"
+                        ) : (() => {
+                          const currentStatus = item.onboarding_status || 'directory';
+                          const statusClasses =
+                            currentStatus === 'onboarded'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                              : currentStatus === 'contacted'
+                                ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                                : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100';
+                          const isOnboarded = currentStatus === 'onboarded';
+                          return (
+                            <div className="flex flex-col gap-2 w-[152px]">
+                              <div className="relative">
+                                <select
+                                  aria-label={`Outreach status for ${item.organisation_name}`}
+                                  value={currentStatus}
+                                  onChange={(e) => handleUpdateOnboardingStatus(item.id, e.target.value)}
+                                  className={`w-full appearance-none rounded-lg border pl-2.5 pr-7 py-1.5 text-[11px] font-bold cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-[#0B3326]/20 ${statusClasses}`}
+                                >
+                                  <option value="directory">Directory</option>
+                                  <option value="contacted">Contacted</option>
+                                  <option value="onboarded">Onboarded</option>
+                                </select>
+                                <ChevronDown className="w-3.5 h-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 opacity-70" />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setLoginModalLead(item)}
+                                title="Create login credentials directly (no email verification)"
+                                className={`w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-bold cursor-pointer transition-colors ${
+                                  isOnboarded
+                                    ? 'bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50'
+                                    : 'bg-[#0B3326] border border-[#0B3326] text-white hover:bg-[#144B3A]'
+                                }`}
                               >
-                                <Clock className="w-3 h-3 mr-1" /> Contacted
-                              </Button>
-                            )}
-                            {item.onboarding_status !== 'onboarded' && (
-                              <Button
-                                variant="primary"
-                                size="sm"
-                                onClick={() => handleUpdateOnboardingStatus(item.id, 'onboarded')}
-                                className="text-[10px] py-1 px-2 bg-emerald-700 text-white cursor-pointer"
-                              >
-                                <CheckCircle2 className="w-3 h-3 mr-1" /> Onboarded
-                              </Button>
-                            )}
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setLoginModalLead(item)}
-                              className="text-[10px] py-1 px-2 border-[#0B3326]/30 text-[#0B3326] hover:bg-[#EBF5F0] cursor-pointer"
-                              title="Create login credentials directly (no email verification)"
-                            >
-                              <KeyRound className="w-3 h-3 mr-1" /> Create Login
-                            </Button>
-                            {(item.onboarding_status === 'contacted' || item.onboarding_status === 'onboarded') && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => handleUpdateOnboardingStatus(item.id, 'directory')}
-                                className="text-[10px] py-1 px-2 border-[#CBD7D0] text-[#566861] hover:bg-[#F8FAF8] cursor-pointer"
-                                title="Reset back to directory"
-                              >
-                                Reset
-                              </Button>
-                            )}
-                          </div>
-                        )}
+                                <KeyRound className="w-3 h-3 shrink-0" />
+                                <span>Create Login</span>
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                   ))}
