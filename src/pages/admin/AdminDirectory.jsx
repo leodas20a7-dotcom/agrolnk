@@ -29,6 +29,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const [counts, setCounts] = useState({ Seller: 0, Buyer: 0, Financier: 0, Transporter: 0, Partner: 0, Warehouse: 0, Excluded: 0 });
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [excludedSubTab, setExcludedSubTab] = useState('malformed'); // 'malformed' | 'no_contact'
   const [loginModalLead, setLoginModalLead] = useState(null);
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [stateFilter, setStateFilter] = useState('Tamil Nadu');
@@ -110,16 +111,19 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         setItems(Array.isArray(data) ? data : []);
         setTotalCount(count || 0);
       } else if (activeTab === 'Excluded') {
+        const isNoContact = excludedSubTab === 'no_contact';
         let query = supabase
-          .from('excluded_directory_leads')
+          .from(isNoContact ? 'directory_leads_no_contact_backup' : 'excluded_directory_leads')
           .select('*', { count: contactFilter !== 'all' || Boolean(q) ? 'exact' : 'estimated' });
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
         if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
-        query = applyContactFilter(query);
+        if (!isNoContact) query = applyContactFilter(query);
         if (q) {
           query = query.or(
-            `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,fail_reasons.ilike.%${q}%`
+            isNoContact
+              ? `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%`
+              : `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,fail_reasons.ilike.%${q}%`
           );
         }
         const { data, count, error } = await query
@@ -169,7 +173,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
 
   useEffect(() => {
     loadDirectory();
-  }, [activeTab, stateFilter, priorityFilter, statusFilter, contactFilter, debouncedSearch, currentPage]);
+  }, [activeTab, excludedSubTab, stateFilter, priorityFilter, statusFilter, contactFilter, debouncedSearch, currentPage]);
 
   const availableStates = INDIAN_STATES;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
@@ -399,6 +403,28 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
             );
           })}
         </div>
+
+        {/* Excluded Sub-Tabs */}
+        {activeTab === 'Excluded' && (
+          <div className="flex flex-wrap gap-2 bg-amber-50/70 border border-amber-200 rounded-2xl p-2">
+            {[
+              { id: 'malformed', label: 'Malformed / Duplicate / Missing Name' },
+              { id: 'no_contact', label: 'Missing Phone & Email' },
+            ].map((sub) => (
+              <button
+                key={sub.id}
+                onClick={() => { setExcludedSubTab(sub.id); setCurrentPage(1); }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
+                  excludedSubTab === sub.id
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'bg-white border border-amber-200 text-amber-800 hover:bg-amber-100'
+                }`}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Filters */}
         <Card className="p-4 bg-white border border-[#E5EDE8] flex flex-col sm:flex-row flex-wrap gap-3">
@@ -647,7 +673,11 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           onClose={() => setSelectedItem(null)}
           item={selectedItem}
           isWarehouse={activeTab === 'Warehouse'}
-          tableName={activeTab === 'Excluded' ? 'excluded_directory_leads' : 'directory_leads'}
+          tableName={
+            activeTab === 'Excluded'
+              ? (excludedSubTab === 'no_contact' ? 'directory_leads_no_contact_backup' : 'excluded_directory_leads')
+              : 'directory_leads'
+          }
           onUpdated={(updated) => {
             setSelectedItem(updated);
             setItems((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
