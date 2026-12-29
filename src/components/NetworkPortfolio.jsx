@@ -16,43 +16,83 @@ const FALLBACK_TOP_10 = [
 ];
 
 export default function NetworkPortfolio({ onJoin }) {
-  const [stats, setStats] = useState({ sellers: 747, buyers: 880, partners: 147, warehouses: 444, total: 2218, states_count: 35 });
+  const [stats, setStats] = useState({ sellers: 1107, buyers: 864, financiers: 125, transporters: 23, warehouses: 444, total: 2563, states_count: 35 });
   const [selectedRole, setSelectedRole] = useState('all');
   const [topItems, setTopItems] = useState(FALLBACK_TOP_10);
+  const [loadingRole, setLoadingRole] = useState(false);
   const roleCacheRef = useRef({});
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
-    supabase.rpc('get_public_network_stats').then(({ data }) => {
-      if (data && typeof data === 'object' && Number(data.total || 0) > 0) {
-        setStats(data);
+    let active = true;
+    (async () => {
+      try {
+        const { data, error } = await supabase.rpc('get_public_network_stats');
+        if (active && !error && data && typeof data === 'object' && Number(data.total || 0) > 0) {
+          setStats(data);
+        }
+      } catch {
+        // Keep initial fallback stats
       }
-    }).catch(() => {});
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
+    const reqId = ++requestIdRef.current;
     if (roleCacheRef.current[selectedRole]) {
       setTopItems(roleCacheRef.current[selectedRole]);
+      setLoadingRole(false);
       return;
     }
-    supabase
-      .rpc('get_public_network_directory', {
-        p_role: selectedRole,
-        p_state: (selectedRole === 'Financier' || selectedRole === 'Transporter') ? 'all' : 'Tamil Nadu',
-        p_search: '',
-        p_limit: 10,
-        p_offset: 0,
-      })
-      .then(({ data, error }) => {
-        if (!error && Array.isArray(data) && data.length > 0) {
+
+    setLoadingRole(true);
+    (async () => {
+      try {
+        const { data, error } = await supabase.rpc('get_public_network_directory', {
+          p_role: selectedRole,
+          p_state: selectedRole === 'Financier' || selectedRole === 'Transporter' ? 'all' : 'Tamil Nadu',
+          p_search: '',
+          p_limit: 10,
+          p_offset: 0,
+        });
+        if (reqId !== requestIdRef.current) return;
+        if (!error && Array.isArray(data)) {
           const filtered = data.filter((item) => item.agrowlink_role !== 'Partner');
-          if (filtered.length > 0) {
-            const top10 = filtered.slice(0, 10);
-            roleCacheRef.current[selectedRole] = top10;
-            setTopItems(top10);
+          const nextItems = filtered.slice(0, 10);
+          if (nextItems.length > 0) {
+            roleCacheRef.current[selectedRole] = nextItems;
+            setTopItems(nextItems);
+          } else {
+            const roleFallback = FALLBACK_TOP_10.filter(
+              (item) => selectedRole === 'all' || item.agrowlink_role === selectedRole
+            );
+            setTopItems(roleFallback);
           }
+        } else {
+          const roleFallback = FALLBACK_TOP_10.filter(
+            (item) => selectedRole === 'all' || item.agrowlink_role === selectedRole
+          );
+          setTopItems(roleFallback);
         }
-      })
-      .catch(() => {});
+      } catch {
+        if (reqId !== requestIdRef.current) return;
+        const roleFallback = FALLBACK_TOP_10.filter(
+          (item) => selectedRole === 'all' || item.agrowlink_role === selectedRole
+        );
+        setTopItems(roleFallback);
+      } finally {
+        if (reqId === requestIdRef.current) {
+          setLoadingRole(false);
+        }
+      }
+    })();
+
+    return () => {
+      requestIdRef.current += 1;
+    };
   }, [selectedRole]);
 
   const roleBadgeClass = (role) => {
@@ -138,7 +178,12 @@ export default function NetworkPortfolio({ onJoin }) {
           <div className="pointer-events-none absolute inset-y-0 left-0 w-12 bg-gradient-to-r from-white to-transparent z-10" />
           <div className="pointer-events-none absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-white to-transparent z-10" />
 
-          <div className="agrolnk-marquee-track gap-4 py-2">
+          {loadingRole && topItems.length === 0 ? (
+            <div className="py-10 text-center text-xs text-[#566861]">Loading organisations...</div>
+          ) : marqueeItems.length === 0 ? (
+            <div className="py-10 text-center text-xs text-[#566861]">No organisations found for this category yet.</div>
+          ) : (
+          <div className={`agrolnk-marquee-track gap-4 py-2 transition-opacity ${loadingRole ? 'opacity-60' : 'opacity-100'}`}>
             {marqueeItems.map((item, idx) => (
               <div
                 key={`${item.id}-${idx}`}
@@ -184,6 +229,7 @@ export default function NetworkPortfolio({ onJoin }) {
               </div>
             ))}
           </div>
+          )}
         </div>
 
         {/* Join CTA */}

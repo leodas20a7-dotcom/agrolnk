@@ -224,13 +224,20 @@ export default function DirectoryDetailModal({ isOpen, onClose, item, isWarehous
               {renderField('Organisation Name', 'organisation_name', { fullWidth: true })}
               {renderField('AgrowLink Role', 'agrowlink_role', {
                 type: 'select',
-                options: [
-                  { value: 'Seller', label: 'Seller / FPO' },
-                  { value: 'Buyer', label: 'Buyer / Trader' },
-                  { value: 'Financier', label: 'Financier' },
-                  { value: 'Transporter', label: 'Transporter' },
-                  { value: 'Partner', label: 'Partner' },
-                ],
+                options: (() => {
+                  const base = [
+                    { value: 'Seller', label: 'Seller / FPO' },
+                    { value: 'Buyer', label: 'Buyer / Trader' },
+                    { value: 'Financier', label: 'Financier' },
+                    { value: 'Transporter', label: 'Transporter' },
+                    { value: 'Partner / referrer (no platform role)', label: 'Partner / Referrer (Excluded)' },
+                  ];
+                  const cur = form.agrowlink_role;
+                  if (cur && !base.some((o) => o.value === cur)) {
+                    base.push({ value: cur, label: cur });
+                  }
+                  return base;
+                })(),
               })}
               {renderField('Category', 'category')}
               {renderField('Priority', 'priority', {

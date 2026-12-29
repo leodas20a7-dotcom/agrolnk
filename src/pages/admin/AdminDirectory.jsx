@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
@@ -52,19 +52,42 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const [selectedItem, setSelectedItem] = useState(null);
   const [exporting, setExporting] = useState(false);
   const pageSize = 10;
+  const loadRequestIdRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const sanitizeSearch = (raw) =>
+    String(raw || '')
+      .replace(/[(),]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const getExcludedTable = (subTab) =>
+    subTab === 'no_contact'
+      ? 'directory_leads_no_contact_backup'
+      : subTab === 'partners'
+        ? 'directory_leads_partners_backup'
+        : 'excluded_directory_leads';
 
   const loadCounts = async () => {
     try {
       const roles = ['Seller', 'Buyer', 'Financier', 'Transporter', 'Partner'];
       const results = await Promise.all([
         ...roles.map((r) =>
-          supabase.from('directory_leads').select('id', { count: 'estimated', head: true }).eq('agrowlink_role', r)
+          supabase.from('directory_leads').select('id', { count: 'exact', head: true }).eq('agrowlink_role', r)
         ),
-        supabase.from('warehouses').select('id', { count: 'estimated', head: true }),
-        supabase.from('excluded_directory_leads').select('id', { count: 'estimated', head: true }),
+        supabase.from('warehouses').select('id', { count: 'exact', head: true }),
+        supabase.from('excluded_directory_leads').select('id', { count: 'exact', head: true }),
         supabase.from('directory_leads_no_contact_backup').select('id', { count: 'estimated', head: true }),
-        supabase.from('directory_leads_partners_backup').select('id', { count: 'estimated', head: true }),
+        supabase.from('directory_leads_partners_backup').select('id', { count: 'exact', head: true }),
       ]);
+      if (!isMountedRef.current) return;
       const malformedCount = results[6]?.count || 0;
       const noContactCount = results[7]?.count || 0;
       const partnersExcludedCount = results[8]?.count || 0;
@@ -91,6 +114,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         .not('phone', 'is', null)
         .neq('phone', '')
         .neq('phone', 'Not Available')
+        .neq('phone', 'Not provided')
         .neq('phone', 'N/A')
         .ilike('email', '%@%');
     }
@@ -99,6 +123,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
         .not('phone', 'is', null)
         .neq('phone', '')
         .neq('phone', 'Not Available')
+        .neq('phone', 'Not provided')
         .neq('phone', 'N/A');
     }
     if (contactFilter === 'email') {
@@ -108,16 +133,17 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   };
 
   const loadDirectory = async () => {
+    const reqId = ++loadRequestIdRef.current;
     setLoading(true);
     try {
       const from = (currentPage - 1) * pageSize;
       const to = from + pageSize - 1;
-      const q = debouncedSearch.trim();
+      const q = sanitizeSearch(debouncedSearch);
 
       if (activeTab === 'Warehouse') {
         let query = supabase
           .from('warehouses')
-          .select('id, name, operator_name, state, district, address, capacity_total, unit, is_cold_storage, remarks', { count: 'estimated' });
+          .select('id, name, operator_name, state, district, address, capacity_total, unit, is_cold_storage, remarks', { count: 'exact' });
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (q) {
           query = query.or(`name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,operator_name.ilike.%${q}%`);
@@ -127,19 +153,22 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           .order('name', { ascending: true })
           .range(from, to);
         if (error) throw error;
+        if (reqId !== loadRequestIdRef.current || !isMountedRef.current) return;
+        const safeCount = count || 0;
+        if (safeCount > 0 && from >= safeCount && currentPage > 1) {
+          setCurrentPage(1);
+          return;
+        }
         setItems(Array.isArray(data) ? data : []);
-        setTotalCount(count || 0);
+        setTotalCount(safeCount);
       } else if (activeTab === 'Excluded') {
         const isNoContact = excludedSubTab === 'no_contact';
         const isPartners = excludedSubTab === 'partners';
-        const excludedTable = isNoContact
-          ? 'directory_leads_no_contact_backup'
-          : isPartners
-            ? 'directory_leads_partners_backup'
-            : 'excluded_directory_leads';
+        const excludedTable = getExcludedTable(excludedSubTab);
+        const countMode = isNoContact && !q ? 'estimated' : 'exact';
         let query = supabase
           .from(excludedTable)
-          .select('*', { count: contactFilter !== 'all' || Boolean(q) ? 'exact' : 'estimated' });
+          .select('*', { count: countMode });
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
         if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
@@ -157,12 +186,18 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           .order('organisation_name', { ascending: true })
           .range(from, to);
         if (error) throw error;
+        if (reqId !== loadRequestIdRef.current || !isMountedRef.current) return;
+        const safeCount = count || 0;
+        if (safeCount > 0 && from >= safeCount && currentPage > 1) {
+          setCurrentPage(1);
+          return;
+        }
         setItems(Array.isArray(data) ? data : []);
-        setTotalCount(count || 0);
+        setTotalCount(safeCount);
       } else {
         let query = supabase
           .from('directory_leads')
-          .select('*', { count: contactFilter !== 'all' || Boolean(q) ? 'exact' : 'estimated' });
+          .select('*', { count: 'exact' });
         if (activeTab !== 'All') query = query.eq('agrowlink_role', activeTab);
         if (stateFilter !== 'all') query = query.eq('state', stateFilter);
         if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
@@ -178,19 +213,31 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           .order('organisation_name', { ascending: true })
           .range(from, to);
         if (error) throw error;
+        if (reqId !== loadRequestIdRef.current || !isMountedRef.current) return;
+        const safeCount = count || 0;
+        if (safeCount > 0 && from >= safeCount && currentPage > 1) {
+          setCurrentPage(1);
+          return;
+        }
         setItems(Array.isArray(data) ? data : []);
-        setTotalCount(count || 0);
+        setTotalCount(safeCount);
       }
     } catch (err) {
+      if (reqId !== loadRequestIdRef.current || !isMountedRef.current) return;
       console.error('Failed to load directory:', err);
       toast.error('Could not load directory records. Please try again.');
     } finally {
-      setLoading(false);
+      if (reqId === loadRequestIdRef.current && isMountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+      setCurrentPage(1);
+    }, 300);
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
@@ -209,17 +256,33 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const handleExportExcel = async () => {
     setExporting(true);
     try {
-      const q = searchQuery.trim();
+      const q = sanitizeSearch(searchQuery);
+      const CHUNK_SIZE = 1000;
+      const MAX_EXPORT_ROWS = 5000;
+      const fetchAllChunks = async (buildQuery) => {
+        const collected = [];
+        for (let offset = 0; offset < MAX_EXPORT_ROWS; offset += CHUNK_SIZE) {
+          const { data, error } = await buildQuery().range(offset, offset + CHUNK_SIZE - 1);
+          if (error) throw error;
+          const batch = Array.isArray(data) ? data : [];
+          collected.push(...batch);
+          if (batch.length < CHUNK_SIZE) break;
+        }
+        return collected;
+      };
+
       let rows = [];
+      let exportLabel = activeTab;
       if (activeTab === 'Warehouse') {
-        let query = supabase
-          .from('warehouses')
-          .select('id, name, operator_name, state, district, address, capacity_total, unit, is_cold_storage');
-        if (stateFilter !== 'all') query = query.eq('state', stateFilter);
-        if (q) query = query.or(`name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,operator_name.ilike.%${q}%`);
-        const { data, error } = await query.order('state', { ascending: true }).order('name', { ascending: true }).limit(5000);
-        if (error) throw error;
-        rows = (data || []).map((w) => ({
+        const data = await fetchAllChunks(() => {
+          let query = supabase
+            .from('warehouses')
+            .select('id, name, operator_name, state, district, address, capacity_total, unit, is_cold_storage');
+          if (stateFilter !== 'all') query = query.eq('state', stateFilter);
+          if (q) query = query.or(`name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,operator_name.ilike.%${q}%`);
+          return query.order('state', { ascending: true }).order('name', { ascending: true }).order('id', { ascending: true });
+        });
+        rows = data.map((w) => ({
           ID: w.id,
           'Facility Name': w.name,
           Operator: w.operator_name || '',
@@ -232,66 +295,68 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
       } else if (activeTab === 'Excluded') {
         const isNoContact = excludedSubTab === 'no_contact';
         const isPartners = excludedSubTab === 'partners';
-        const excludedTable = isNoContact
-          ? 'directory_leads_no_contact_backup'
-          : isPartners
-            ? 'directory_leads_partners_backup'
-            : 'excluded_directory_leads';
+        const excludedTable = getExcludedTable(excludedSubTab);
+        exportLabel = `Excluded_${excludedSubTab}`;
         const selectCols = isNoContact || isPartners
           ? 'id, organisation_name, agrowlink_role, category, state, district, address, commodities, registration_number, contact_name, phone, email, priority, onboarding_status'
           : 'id, organisation_name, agrowlink_role, category, state, district, address, commodities, registration_number, contact_name, phone, email, priority, onboarding_status, fail_reasons';
-        let query = supabase
-          .from(excludedTable)
-          .select(selectCols);
-        if (stateFilter !== 'all') query = query.eq('state', stateFilter);
-        if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
-        if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
-        if (!isNoContact) query = applyContactFilter(query);
-        if (q) {
-          query = query.or(
-            isNoContact
-              ? `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%`
-              : isPartners
-                ? `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
-                : `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,fail_reasons.ilike.%${q}%`
-          );
-        }
-        const { data, error } = await query.order('organisation_name', { ascending: true }).limit(5000);
-        if (error) throw error;
-        rows = (data || []).map((l) => ({
-          ID: l.id,
-          'Organisation Name': l.organisation_name,
-          Role: l.agrowlink_role || '',
-          Category: l.category || '',
-          State: l.state || '',
-          District: l.district || '',
-          Address: l.address || '',
-          Commodities: l.commodities || '',
-          'Registration No': l.registration_number || '',
-          'Contact Name': l.contact_name || '',
-          Phone: l.phone || '',
-          Email: l.email || '',
-          Priority: l.priority || '',
-          Status: l.onboarding_status || 'directory',
-          'Excluded Reason': l.fail_reasons || '',
-        }));
+        const data = await fetchAllChunks(() => {
+          let query = supabase.from(excludedTable).select(selectCols);
+          if (stateFilter !== 'all') query = query.eq('state', stateFilter);
+          if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
+          if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
+          if (!isNoContact) query = applyContactFilter(query);
+          if (q) {
+            query = query.or(
+              isNoContact
+                ? `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%`
+                : isPartners
+                  ? `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
+                  : `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,fail_reasons.ilike.%${q}%`
+            );
+          }
+          return query.order('organisation_name', { ascending: true }).order('id', { ascending: true });
+        });
+        rows = data.map((l) => {
+          const base = {
+            ID: l.id,
+            'Organisation Name': l.organisation_name,
+            Role: l.agrowlink_role || '',
+            Category: l.category || '',
+            State: l.state || '',
+            District: l.district || '',
+            Address: l.address || '',
+            Commodities: l.commodities || '',
+            'Registration No': l.registration_number || '',
+            'Contact Name': l.contact_name || '',
+            Phone: l.phone || '',
+            Email: l.email || '',
+            Priority: l.priority || '',
+            Status: l.onboarding_status || 'directory',
+          };
+          if (!isNoContact && !isPartners) {
+            base['Excluded Reason'] = l.fail_reasons || '';
+          }
+          return base;
+        });
       } else {
-        let query = supabase
-          .from('directory_leads')
-          .select('id, organisation_name, agrowlink_role, category, state, district, address, commodities, registration_number, contact_name, phone, email, priority, onboarding_status');
-        if (activeTab !== 'All') query = query.eq('agrowlink_role', activeTab);
-        if (stateFilter !== 'all') query = query.eq('state', stateFilter);
-        if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
-        if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
-        query = applyContactFilter(query);
-        if (q) {
-          query = query.or(
-            `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
-          );
-        }
-        const { data, error } = await query.order('state', { ascending: true }).order('organisation_name', { ascending: true }).limit(5000);
-        if (error) throw error;
-        rows = (data || []).map((l) => ({
+        const data = await fetchAllChunks(() => {
+          let query = supabase
+            .from('directory_leads')
+            .select('id, organisation_name, agrowlink_role, category, state, district, address, commodities, registration_number, contact_name, phone, email, priority, onboarding_status');
+          if (activeTab !== 'All') query = query.eq('agrowlink_role', activeTab);
+          if (stateFilter !== 'all') query = query.eq('state', stateFilter);
+          if (priorityFilter !== 'all') query = query.ilike('priority', priorityFilter);
+          if (statusFilter !== 'all') query = query.eq('onboarding_status', statusFilter);
+          query = applyContactFilter(query);
+          if (q) {
+            query = query.or(
+              `organisation_name.ilike.%${q}%,district.ilike.%${q}%,state.ilike.%${q}%,commodities.ilike.%${q}%,contact_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
+            );
+          }
+          return query.order('state', { ascending: true }).order('organisation_name', { ascending: true }).order('id', { ascending: true });
+        });
+        rows = data.map((l) => ({
           ID: l.id,
           'Organisation Name': l.organisation_name,
           Role: l.agrowlink_role,
@@ -328,12 +393,16 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
       const a = document.createElement('a');
       const safeState = stateFilter === 'all' ? 'AllStates' : stateFilter.replace(/\s+/g, '_');
       a.href = url;
-      a.download = `AgrowLink_${activeTab}_${safeState}.csv`;
+      a.download = `AgrowLink_${exportLabel}_${safeState}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      toast.success(`Exported ${rows.length} ${activeTab} records to Excel (CSV).`);
+      if (rows.length >= MAX_EXPORT_ROWS) {
+        toast.success(`Exported first ${rows.length} ${exportLabel} records (max cap). Narrow filters to export more.`);
+      } else {
+        toast.success(`Exported ${rows.length} ${exportLabel} records to Excel (CSV).`);
+      }
     } catch (err) {
       console.error('Export failed:', err);
       toast.error(err?.message || 'Failed to export Excel.');
@@ -344,13 +413,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
 
   const handleUpdateOnboardingStatus = async (leadId, nextStatus) => {
     try {
-      const table = activeTab === 'Excluded'
-        ? (excludedSubTab === 'no_contact'
-            ? 'directory_leads_no_contact_backup'
-            : excludedSubTab === 'partners'
-              ? 'directory_leads_partners_backup'
-              : 'excluded_directory_leads')
-        : 'directory_leads';
+      const table = activeTab === 'Excluded' ? getExcludedTable(excludedSubTab) : 'directory_leads';
       const { error } = await supabase
         .from(table)
         .update({ onboarding_status: nextStatus, updated_at: new Date().toISOString() })
@@ -372,7 +435,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
               All-India Ecosystem Directory
             </h1>
             <p className="text-sm text-[#566861] mt-1">
-              Manage outreach, contact details, and credential onboarding for {counts.Seller + counts.Buyer + counts.Financier + counts.Transporter + counts.Partner + counts.Warehouse} organisations.
+              Manage outreach, contact details, and credential onboarding for {counts.Seller + counts.Buyer + counts.Financier + counts.Transporter + counts.Partner} leads + {counts.Warehouse} warehouses ({counts.Seller + counts.Buyer + counts.Financier + counts.Transporter + counts.Partner + counts.Warehouse} total organisations).
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -431,7 +494,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
             { id: 'Financier', label: `Financiers (${counts.Financier})`, icon: Landmark },
             { id: 'Transporter', label: `Transporters (${counts.Transporter})`, icon: Truck },
             { id: 'Warehouse', label: `Warehouses & Cold (${counts.Warehouse})`, icon: Warehouse },
-            { id: 'All', label: `All (${counts.Seller + counts.Buyer + counts.Financier + counts.Transporter + counts.Partner + counts.Warehouse})`, icon: Layers },
+            { id: 'All', label: `All Leads (${counts.Seller + counts.Buyer + counts.Financier + counts.Transporter + counts.Partner})`, icon: Layers },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -480,7 +543,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
+              onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search name, district, commodity, email, phone..."
               className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E5EDE8] text-xs"
             />
@@ -710,17 +773,16 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           onClose={() => setSelectedItem(null)}
           item={selectedItem}
           isWarehouse={activeTab === 'Warehouse'}
-          tableName={
-            activeTab === 'Excluded'
-              ? (excludedSubTab === 'no_contact'
-                  ? 'directory_leads_no_contact_backup'
-                  : excludedSubTab === 'partners'
-                    ? 'directory_leads_partners_backup'
-                    : 'excluded_directory_leads')
-              : 'directory_leads'
-          }
-          onUpdated={(updated) => {
+          tableName={activeTab === 'Excluded' ? getExcludedTable(excludedSubTab) : 'directory_leads'}
+          onUpdated={(updated, wasWarehouse) => {
             setSelectedItem(updated);
+            if (!wasWarehouse && activeTab !== 'All' && activeTab !== 'Excluded' && updated.agrowlink_role !== activeTab) {
+              setSelectedItem(null);
+              setItems((prev) => prev.filter((row) => row.id !== updated.id));
+              setTotalCount((prev) => Math.max(0, prev - 1));
+              loadCounts();
+              return;
+            }
             setItems((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
           }}
         />

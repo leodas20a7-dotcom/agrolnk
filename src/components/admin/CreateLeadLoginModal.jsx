@@ -66,7 +66,7 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
           leadId: lead.id,
           email: cleanEmail,
           password,
-          name: lead.contact_person || lead.organisation_name || 'AgrowLink Partner',
+          name: lead.contact_name || lead.contact_person || lead.organisation_name || 'AgrowLink Partner',
           phone: lead.phone || '',
           companyName: lead.organisation_name || '',
           state: lead.state || '',
