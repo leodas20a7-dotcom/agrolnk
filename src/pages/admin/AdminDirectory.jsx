@@ -732,7 +732,11 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                               <button
                                 type="button"
                                 onClick={() => setLoginModalLead(item)}
-                                title="Create login credentials directly (no email verification)"
+                                title={
+                                  isOnboarded
+                                    ? 'View saved login credentials, copy/share, or reset password'
+                                    : 'Create login credentials directly (no email verification)'
+                                }
                                 className={`w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-bold cursor-pointer transition-colors ${
                                   isOnboarded
                                     ? 'bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50'
@@ -740,7 +744,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                                 }`}
                               >
                                 <KeyRound className="w-3 h-3 shrink-0" />
-                                <span>Create Login</span>
+                                <span>{isOnboarded ? 'Login / Share' : 'Create Login'}</span>
                               </button>
                             </div>
                           );
@@ -791,7 +795,7 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           isOpen={Boolean(loginModalLead)}
           lead={loginModalLead}
           onClose={() => setLoginModalLead(null)}
-          onCreated={(leadId, newEmail) => {
+          onCreated={(leadId, newEmail, wasReset) => {
             setItems((prev) =>
               prev.map((row) =>
                 row.id === leadId
@@ -799,7 +803,11 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                   : row
               )
             );
-            toast.success('Direct login created! Email auto-confirmed.');
+            toast.success(
+              wasReset
+                ? 'Password updated & saved for quick sharing!'
+                : 'Direct login created! Email auto-confirmed.'
+            );
           }}
         />
       </div>
