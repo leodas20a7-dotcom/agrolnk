@@ -8,7 +8,8 @@ import SearchableSelect from '../../components/ui/SearchableSelect';
 import DirectoryBulkUploadModal from '../../components/admin/DirectoryBulkUploadModal';
 import DirectoryDetailModal from '../../components/admin/DirectoryDetailModal';
 import CreateLeadLoginModal from '../../components/admin/CreateLeadLoginModal';
-import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, Upload, Download, Landmark, Truck, AlertTriangle, Layers, KeyRound, ChevronDown } from 'lucide-react';
+import LeadProductsModal from '../../components/admin/LeadProductsModal';
+import { Building2, Users, Warehouse, Handshake, Search, Phone, Mail, Upload, Download, Landmark, Truck, AlertTriangle, Layers, KeyRound, ChevronDown, Package } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../context/ToastContext';
 
@@ -42,6 +43,8 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [excludedSubTab, setExcludedSubTab] = useState('malformed'); // 'malformed' | 'no_contact' | 'partners'
   const [loginModalLead, setLoginModalLead] = useState(null);
+  const [productsModalLead, setProductsModalLead] = useState(null);
+  const [productCounts, setProductCounts] = useState({});
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [stateFilter, setStateFilter] = useState('Tamil Nadu');
   const [priorityFilter, setPriorityFilter] = useState('all');
@@ -248,6 +251,37 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
   useEffect(() => {
     loadDirectory();
   }, [activeTab, excludedSubTab, stateFilter, priorityFilter, statusFilter, contactFilter, debouncedSearch, currentPage]);
+
+  // Batch-load onboarding draft product counts only when visible lead IDs change
+  const visibleLeadIdsKey = activeTab === 'Warehouse' || !Array.isArray(items)
+    ? ''
+    : items.map((r) => r.id).filter(Boolean).join(',');
+
+  useEffect(() => {
+    if (!visibleLeadIdsKey) return;
+    let active = true;
+    const ids = visibleLeadIdsKey.split(',');
+    (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('directory_lead_products')
+          .select('lead_id')
+          .in('lead_id', ids);
+        if (!active || error || !Array.isArray(data)) return;
+        const map = {};
+        for (const id of ids) map[id] = 0;
+        for (const row of data) {
+          map[row.lead_id] = (map[row.lead_id] || 0) + 1;
+        }
+        setProductCounts((prev) => ({ ...prev, ...map }));
+      } catch {
+        // Table not created yet — fail silently
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [visibleLeadIdsKey]);
 
   const availableStates = INDIAN_STATES;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
@@ -746,6 +780,23 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                                 <KeyRound className="w-3 h-3 shrink-0" />
                                 <span>{isOnboarded ? 'Login / Share' : 'Create Login'}</span>
                               </button>
+                              <button
+                                type="button"
+                                onClick={() => setProductsModalLead(item)}
+                                title="Save onboarding draft products (name, price, photo, optional volume)"
+                                className={`w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-bold border cursor-pointer transition-colors ${
+                                  (productCounts[item.id] || 0) > 0
+                                    ? 'bg-[#EBF5F0] border-[#10B981]/50 text-[#0B3326] hover:bg-[#DCEFE5]'
+                                    : 'bg-white border-[#DCE5DF] text-[#566861] hover:bg-[#F8FAF8] hover:text-[#0B3326]'
+                                }`}
+                              >
+                                <Package className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {(productCounts[item.id] || 0) > 0
+                                    ? `Products (${productCounts[item.id]})`
+                                    : 'Products'}
+                                </span>
+                              </button>
                             </div>
                           );
                         })()}
@@ -808,6 +859,16 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
                 ? 'Password updated & saved for quick sharing!'
                 : 'Direct login created! Email auto-confirmed.'
             );
+          }}
+        />
+
+        <LeadProductsModal
+          isOpen={Boolean(productsModalLead)}
+          lead={productsModalLead}
+          currentUser={currentUser}
+          onClose={() => setProductsModalLead(null)}
+          onCountChange={(leadId, nextCount) => {
+            setProductCounts((prev) => ({ ...prev, [leadId]: nextCount }));
           }}
         />
       </div>
