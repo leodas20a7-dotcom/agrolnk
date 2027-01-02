@@ -402,11 +402,11 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-3xl max-w-md w-full overflow-hidden border border-[#E5EDE8] shadow-2xl text-left"
+        className="bg-white rounded-3xl max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden border border-[#E5EDE8] shadow-2xl text-left"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#E5EDE8]">
+        <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-[#E5EDE8]">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="p-2 rounded-xl bg-[#EBF5F0] text-[#0B3326] shrink-0">
               <KeyRound className="w-5 h-5" />
@@ -438,7 +438,7 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
 
         {/* SHARE / VIEW SAVED CREDENTIALS */}
         {mode === 'share' && credentials && (
-          <div className="p-6 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
             {error && (
               <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -571,7 +571,7 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
 
         {/* RESET PASSWORD */}
         {mode === 'reset' && (
-          <form onSubmit={handleResetPassword} className="p-6 space-y-4">
+          <form onSubmit={handleResetPassword} className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
             {error && (
               <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -651,7 +651,7 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
 
         {/* CREATE NEW ACCOUNT */}
         {mode === 'create' && (
-          <form onSubmit={handleCreate} className="p-6 space-y-4">
+          <form onSubmit={handleCreate} className="flex-1 min-h-0 overflow-y-auto p-6 space-y-3.5">
             {error && (
               <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -674,7 +674,7 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
                 }`}
               >
                 <Mail className="w-3.5 h-3.5" />
-                <span>Email + Phone</span>
+                <span>Email</span>
               </button>
               <button
                 type="button"
@@ -694,31 +694,17 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
             </div>
 
             {loginType === 'email' ? (
-              <>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-[#14211D]">Login Email *</label>
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="partner@company.com"
-                    className="w-full px-3 py-2.5 rounded-xl bg-[#F8FAF8] border border-[#E5EDE8] text-xs font-medium text-[#14211D] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-[#14211D]">
-                    Mobile Number <span className="font-normal text-[#566861]">(optional — lets user log in with phone too)</span>
-                  </label>
-                  <input
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                    placeholder="10-digit mobile number"
-                    className="w-full px-3 py-2.5 rounded-xl bg-[#F8FAF8] border border-[#E5EDE8] text-xs font-mono font-bold text-[#14211D] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
-                  />
-                </div>
-              </>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#14211D]">Login Email *</label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="partner@company.com"
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#F8FAF8] border border-[#E5EDE8] text-xs font-medium text-[#14211D] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
+                />
+              </div>
             ) : (
               <div className="space-y-1">
                 <label className="text-xs font-bold text-[#14211D]">Mobile Number (10 digits) *</label>
@@ -794,7 +780,7 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
                 </>
               ) : (
                 <>
-                  Email verification is <strong>skipped automatically</strong>. If a mobile number is entered, the user can sign in with <strong>either Email or Mobile Number</strong>.
+                  Email verification is <strong>skipped automatically</strong> — user can sign in right away{phone ? ' with email or saved mobile number' : ''}.
                 </>
               )}
             </p>
