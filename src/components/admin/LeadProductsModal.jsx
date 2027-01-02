@@ -17,7 +17,8 @@ import { supabase } from '../../lib/supabase';
 import { uploadProduceImage } from '../../utils/imageUpload';
 import { toast } from '../../context/ToastContext';
 
-const UNIT_OPTIONS = ['Quintal', 'kg', 'Ton', 'Bag (50kg)', 'Crate', 'Piece'];
+const UNIT_OPTIONS = ['Quintal', 'kg', 'Ton', 'Bag', 'Crate', 'Piece'];
+const BAG_WEIGHT_PRESETS = [25, 40, 50, 60, 75, 100];
 const MAX_IMAGES = 4;
 
 const EMPTY_FORM = {
@@ -27,9 +28,58 @@ const EMPTY_FORM = {
   price_unit: 'Quintal',
   volume: '',
   volume_unit: 'Quintal',
+  bag_weight_kg: '50',
   image_urls: [],
   notes: '',
 };
+
+function parseUnitString(rawUnit) {
+  const s = String(rawUnit || 'Quintal').trim();
+  const bagMatch = s.match(/^bag(?:\s*\(\s*(\d+(?:\.\d+)?)\s*kg\s*\))?$/i);
+  if (bagMatch) {
+    return { baseUnit: 'Bag', bagWeightKg: bagMatch[1] || '' };
+  }
+  return { baseUnit: s || 'Quintal', bagWeightKg: '' };
+}
+
+function formatUnitWithBagWeight(baseUnit, bagWeightKg) {
+  if (baseUnit === 'Bag') {
+    const kg = Number(bagWeightKg);
+    if (!Number.isNaN(kg) && kg > 0) {
+      return `Bag (${kg} kg)`;
+    }
+    return 'Bag';
+  }
+  return baseUnit || 'Quintal';
+}
+
+function getPriceEquivalentText(priceVal, priceUnitStr) {
+  const p = Number(priceVal);
+  if (priceVal === '' || priceVal === null || priceVal === undefined || Number.isNaN(p) || p <= 0) {
+    return null;
+  }
+  const parsed = parseUnitString(priceUnitStr);
+  if (parsed.baseUnit !== 'Bag') return null;
+  const kg = Number(parsed.bagWeightKg);
+  if (Number.isNaN(kg) || kg <= 0) return null;
+  const perKg = p / kg;
+  const perQtl = perKg * 100;
+  return `≈ ₹${perKg.toLocaleString('en-IN', { maximumFractionDigits: 2 })}/kg • ₹${Math.round(perQtl).toLocaleString('en-IN')}/Qtl`;
+}
+
+function getVolumeEquivalentText(volumeVal, volumeUnitStr) {
+  const v = Number(volumeVal);
+  if (volumeVal === '' || volumeVal === null || volumeVal === undefined || Number.isNaN(v) || v <= 0) {
+    return null;
+  }
+  const parsed = parseUnitString(volumeUnitStr);
+  if (parsed.baseUnit !== 'Bag') return null;
+  const kg = Number(parsed.bagWeightKg);
+  if (Number.isNaN(kg) || kg <= 0) return null;
+  const totalKg = v * kg;
+  const totalQtl = totalKg / 100;
+  return `Total: ${totalKg.toLocaleString('en-IN', { maximumFractionDigits: 2 })} kg (${totalQtl.toLocaleString('en-IN', { maximumFractionDigits: 2 })} Qtl)`;
+}
 
 export default function LeadProductsModal({ isOpen, lead, currentUser, onClose, onCountChange }) {
   const [products, setProducts] = useState([]);
@@ -117,14 +167,18 @@ export default function LeadProductsModal({ isOpen, lead, currentUser, onClose, 
   };
 
   const openEditForm = (prod) => {
+    const parsedPrice = parseUnitString(prod.price_unit);
+    const parsedVol = parseUnitString(prod.volume_unit);
+    const resolvedBagKg = parsedPrice.bagWeightKg || parsedVol.bagWeightKg || '50';
     setEditingId(prod.id);
     setForm({
       product_name: prod.product_name || '',
       variety: prod.variety || '',
       price: prod.price !== null && prod.price !== undefined ? String(prod.price) : '',
-      price_unit: prod.price_unit || 'Quintal',
+      price_unit: parsedPrice.baseUnit,
       volume: prod.volume !== null && prod.volume !== undefined ? String(prod.volume) : '',
-      volume_unit: prod.volume_unit || 'Quintal',
+      volume_unit: parsedVol.baseUnit,
+      bag_weight_kg: resolvedBagKg,
       image_urls: Array.isArray(prod.image_urls) ? prod.image_urls : [],
       notes: prod.notes || '',
     });
@@ -195,16 +249,25 @@ export default function LeadProductsModal({ isOpen, lead, currentUser, onClose, 
       return;
     }
 
+    const usesBag = form.price_unit === 'Bag' || form.volume_unit === 'Bag';
+    const bagKgVal = Number(form.bag_weight_kg);
+    if (usesBag && (String(form.bag_weight_kg || '').trim() === '' || Number.isNaN(bagKgVal) || bagKgVal <= 0)) {
+      setError('Please enter how many kg equal 1 Bag (e.g., 50 or 75).');
+      return;
+    }
+
     setSaving(true);
     try {
+      const finalPriceUnit = formatUnitWithBagWeight(form.price_unit, form.bag_weight_kg);
+      const finalVolumeUnit = formatUnitWithBagWeight(form.volume_unit, form.bag_weight_kg);
       const payload = {
         lead_id: lead.id,
         product_name: cleanName,
         variety: form.variety.trim() || null,
         price: priceVal,
-        price_unit: form.price_unit || 'Quintal',
+        price_unit: finalPriceUnit,
         volume: volumeVal,
-        volume_unit: form.volume_unit || 'Quintal',
+        volume_unit: finalVolumeUnit,
         image_urls: form.image_urls,
         notes: form.notes.trim() || null,
         updated_at: new Date().toISOString(),
@@ -431,6 +494,63 @@ export default function LeadProductsModal({ isOpen, lead, currentUser, onClose, 
                 </div>
               </div>
 
+              {/* Dynamic Bag Weight Input + Live Conversion Preview */}
+              {(form.price_unit === 'Bag' || form.volume_unit === 'Bag') && (() => {
+                const livePriceUnit = formatUnitWithBagWeight(form.price_unit, form.bag_weight_kg);
+                const liveVolUnit = formatUnitWithBagWeight(form.volume_unit, form.bag_weight_kg);
+                const priceEq = getPriceEquivalentText(form.price, livePriceUnit);
+                const volEq = getVolumeEquivalentText(form.volume, liveVolUnit);
+                return (
+                  <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <label className="text-[11px] font-bold text-amber-900">
+                        1 Bag is equal to how many kg? *
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min="0.1"
+                          step="any"
+                          value={form.bag_weight_kg}
+                          onChange={(e) => setForm((p) => ({ ...p, bag_weight_kg: e.target.value }))}
+                          placeholder="e.g., 75"
+                          className="w-20 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-bold text-[#14211D] text-center focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        />
+                        <span className="text-xs font-bold text-amber-900">kg</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-semibold text-amber-800/80 mr-0.5">Quick select:</span>
+                      {BAG_WEIGHT_PRESETS.map((kg) => {
+                        const active = Number(form.bag_weight_kg) === kg;
+                        return (
+                          <button
+                            key={kg}
+                            type="button"
+                            onClick={() => setForm((p) => ({ ...p, bag_weight_kg: String(kg) }))}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#0B3326] text-white border-[#0B3326]'
+                                : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
+                            }`}
+                          >
+                            {kg} kg
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(priceEq || volEq) && (
+                      <div className="pt-2 border-t border-amber-200/80 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-[#0B3326]">
+                        {priceEq && <span>{priceEq}</span>}
+                        {volEq && <span>{volEq}</span>}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Photo Upload */}
               <div>
                 <label className="block text-[11px] font-bold text-[#14211D] mb-1.5">
@@ -604,6 +724,18 @@ export default function LeadProductsModal({ isOpen, lead, currentUser, onClose, 
                           </span>
                         )}
                       </div>
+
+                      {(() => {
+                        const eqPrice = getPriceEquivalentText(prod.price, prod.price_unit);
+                        const eqVol = getVolumeEquivalentText(prod.volume, prod.volume_unit);
+                        if (!eqPrice && !eqVol) return null;
+                        return (
+                          <div className="flex items-center gap-x-3 gap-y-0.5 flex-wrap text-[10px] font-semibold text-emerald-800">
+                            {eqPrice && <span>{eqPrice}</span>}
+                            {eqVol && <span>{eqVol}</span>}
+                          </div>
+                        );
+                      })()}
 
                       {prod.notes && (
                         <p className="text-[11px] text-[#566861] line-clamp-2">{prod.notes}</p>
