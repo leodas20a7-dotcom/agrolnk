@@ -94,6 +94,7 @@ export default function LeadProductsModal({ isOpen, lead, currentUser, onClose, 
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+  const [confirmDeleteProd, setConfirmDeleteProd] = useState(null);
   const [previewImg, setPreviewImg] = useState(null);
   const fileInputRef = useRef(null);
 
@@ -150,6 +151,7 @@ export default function LeadProductsModal({ isOpen, lead, currentUser, onClose, 
       setUploading(false);
       setSaving(false);
       setDeletingId(null);
+      setConfirmDeleteProd(null);
       loadProducts(lead.id, reqId);
     }
     return () => {
@@ -310,8 +312,9 @@ export default function LeadProductsModal({ isOpen, lead, currentUser, onClose, 
     }
   };
 
-  const handleDelete = async (prodId, prodName) => {
-    if (!window.confirm(`Delete draft product "${prodName || 'this product'}"?`)) return;
+  const handleDeleteConfirmed = async () => {
+    if (!confirmDeleteProd?.id) return;
+    const prodId = confirmDeleteProd.id;
     setDeletingId(prodId);
     setError('');
     try {
@@ -323,9 +326,13 @@ export default function LeadProductsModal({ isOpen, lead, currentUser, onClose, 
       const nextList = products.filter((p) => p.id !== prodId);
       setProducts(nextList);
       onCountChange?.(lead.id, nextList.length);
+      setConfirmDeleteProd(null);
       toast.success('Draft product removed.');
     } catch (err) {
-      setError(err?.message || 'Failed to delete product.');
+      const msg = err?.message || 'Failed to delete product.';
+      setError(msg);
+      toast.error(msg);
+      setConfirmDeleteProd(null);
     } finally {
       setDeletingId(null);
     }
@@ -769,7 +776,7 @@ export default function LeadProductsModal({ isOpen, lead, currentUser, onClose, 
                     <button
                       type="button"
                       disabled={deletingId === prod.id}
-                      onClick={() => handleDelete(prod.id, prod.product_name)}
+                      onClick={() => setConfirmDeleteProd(prod)}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-[11px] font-bold text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="w-3 h-3" />
@@ -805,11 +812,72 @@ export default function LeadProductsModal({ isOpen, lead, currentUser, onClose, 
         </div>
       </div>
 
+      {/* Custom Delete Confirmation Popup */}
+      {confirmDeleteProd && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-2xs flex items-center justify-center p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!deletingId) setConfirmDeleteProd(null);
+          }}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-[#DCE5DF] w-full max-w-sm p-6 space-y-4 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-12 h-12 rounded-2xl bg-red-50 border border-red-100 text-red-600 flex items-center justify-center mx-auto">
+              <Trash2 className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-base font-extrabold text-[#0B3326]">Delete Draft Product?</h3>
+              <p className="text-xs text-[#566861] leading-relaxed">
+                Are you sure you want to remove{' '}
+                <strong className="text-[#14211D]">&ldquo;{confirmDeleteProd.product_name}&rdquo;</strong>
+                ? This draft and its attached photos will be deleted from this lead.
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2.5 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={Boolean(deletingId)}
+                onClick={() => setConfirmDeleteProd(null)}
+                className="flex-1 justify-center cursor-pointer"
+              >
+                Cancel
+              </Button>
+              <button
+                type="button"
+                disabled={Boolean(deletingId)}
+                onClick={handleDeleteConfirmed}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {deletingId ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Full image preview overlay */}
       {previewImg && (
         <div
           className="fixed inset-0 z-[60] bg-black/85 flex items-center justify-center p-4"
-          onClick={() => setPreviewImg(null)}
+          onClick={(e) => {
+            e.stopPropagation();
+            setPreviewImg(null);
+          }}
         >
           <button
             type="button"
