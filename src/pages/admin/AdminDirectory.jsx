@@ -846,18 +846,24 @@ export default function AdminDirectory({ currentUser, onNavigate }) {
           isOpen={Boolean(loginModalLead)}
           lead={loginModalLead}
           onClose={() => setLoginModalLead(null)}
-          onCreated={(leadId, newEmail, wasReset) => {
+          onCreated={(leadId, newEmail, wasReset, newPhone) => {
+            const hasRealNewEmail = newEmail && !/^\d{10}@phone\.agrowlink\.in$/i.test(newEmail);
             setItems((prev) =>
               prev.map((row) =>
                 row.id === leadId
-                  ? { ...row, onboarding_status: 'onboarded', email: newEmail }
+                  ? {
+                      ...row,
+                      onboarding_status: 'onboarded',
+                      ...(hasRealNewEmail ? { email: newEmail } : {}),
+                      ...(newPhone ? { phone: newPhone } : {}),
+                    }
                   : row
               )
             );
             toast.success(
               wasReset
                 ? 'Password updated & saved for quick sharing!'
-                : 'Direct login created! Email auto-confirmed.'
+                : 'Direct login created! Ready to copy & share.'
             );
           }}
         />

@@ -295,7 +295,7 @@ export async function loginUser({ email, password }) {
 
         const { data: resolvedEmail } = await supabase.rpc('authenticate_phone_credentials', {
           p_phone: phoneDigits,
-          p_password: password,
+          p_password: trimmedPassword,
         });
 
         if (resolvedEmail) {

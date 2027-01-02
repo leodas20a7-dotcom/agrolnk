@@ -12,6 +12,8 @@ import {
   Share2,
   RotateCcw,
   Loader2,
+  Mail,
+  Phone,
 } from 'lucide-react';
 import Button from '../ui/Button';
 import { supabase } from '../../lib/supabase';
@@ -35,6 +37,16 @@ function generatePassword() {
   return pwd;
 }
 
+function cleanPhone10(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length < 10) return '';
+  return digits.slice(-10);
+}
+
+function isPlaceholderPhoneEmail(email) {
+  return /^\d{10}@phone\.agrowlink\.in$/i.test(String(email || '').trim());
+}
+
 function buildWhatsAppUrl(phone, text) {
   const digits = String(phone || '').replace(/\D/g, '');
   if (digits.length < 10) return null;
@@ -47,18 +59,21 @@ async function extractFunctionError(fnError, fallback) {
   try {
     if (fnError.context && typeof fnError.context.json === 'function') {
       const body = await fnError.context.json();
-      if (body?.error) return body.error;
+      if (body) return body;
     }
   } catch {
     // ignore JSON parse failure
   }
-  return fnError.message || fallback;
+  return { error: fnError.message || fallback };
 }
 
 export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated }) {
   // mode: 'loading' | 'create' | 'share' | 'reset'
   const [mode, setMode] = useState('create');
+  // loginType: 'email' (supports BOTH email & phone) | 'phone' (no real email required)
+  const [loginType, setLoginType] = useState('email');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState('farmer');
   const [kycStatus, setKycStatus] = useState('pending');
@@ -73,8 +88,13 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
     if (!isOpen || !lead) return;
 
     let active = true;
-    const cleanLeadEmail = (lead.email || '').trim().toLowerCase();
-    setEmail(cleanLeadEmail);
+    const rawLeadEmail = (lead.email || '').trim().toLowerCase();
+    const hasRealEmail = rawLeadEmail.includes('@') && !isPlaceholderPhoneEmail(rawLeadEmail);
+    const cleanLeadPhone = cleanPhone10(lead.phone);
+
+    setEmail(hasRealEmail ? rawLeadEmail : '');
+    setPhone(cleanLeadPhone);
+    setLoginType(hasRealEmail ? 'email' : cleanLeadPhone ? 'phone' : 'email');
     setPassword(generatePassword());
     setRole(mapDirectoryRole(lead.agrowlink_role));
     setKycStatus('pending');
@@ -84,8 +104,7 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
     setCredentials(null);
     setCopied(false);
 
-    // Check if credentials already exist for this lead/email
-    const isLikelyExisting = lead.onboarding_status === 'onboarded' || Boolean(cleanLeadEmail);
+    const isLikelyExisting = lead.onboarding_status === 'onboarded' || Boolean(rawLeadEmail) || Boolean(cleanLeadPhone);
     if (!isLikelyExisting) {
       setMode('create');
       return;
@@ -98,28 +117,37 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
           body: {
             action: 'get_credentials',
             leadId: lead.id,
-            email: cleanLeadEmail,
+            email: hasRealEmail ? rawLeadEmail : '',
+            phone: cleanLeadPhone,
           },
         });
         if (!active) return;
         if (fnError) {
-          // Edge function may not be redeployed yet — fall back smoothly
           setMode('create');
           return;
         }
 
+        const respEmail = data?.email || rawLeadEmail;
+        const respPhone = cleanPhone10(data?.phone || cleanLeadPhone);
+        const phoneOnlyFlag = Boolean(data?.isPhoneOnly || isPlaceholderPhoneEmail(respEmail));
+
         if (data?.found && data?.password) {
           setCredentials({
-            email: data.email || cleanLeadEmail,
+            email: respEmail,
+            phone: respPhone,
+            isPhoneOnly: phoneOnlyFlag,
             password: data.password,
             role: data.role || mapDirectoryRole(lead.agrowlink_role),
             kycStatus: data.kycStatus || 'pending',
             updatedAt: data.updatedAt || null,
           });
-          setEmail(data.email || cleanLeadEmail);
+          setEmail(phoneOnlyFlag ? '' : respEmail);
+          setPhone(respPhone);
           setMode('share');
         } else if (data?.accountExists) {
-          setEmail(data.email || cleanLeadEmail);
+          setEmail(phoneOnlyFlag ? '' : respEmail);
+          setPhone(respPhone);
+          setLoginType(phoneOnlyFlag ? 'phone' : 'email');
           setRole(data.role || mapDirectoryRole(lead.agrowlink_role));
           setInfoNotice(
             'This account already exists, but its password was not saved earlier. Set a new password below to enable 1-click Copy & Share anytime.'
@@ -142,17 +170,28 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
 
   const getShareText = (creds) => {
     if (!creds) return '';
-    return [
+    const lines = [
       `AgrowLink Login Credentials`,
       `Organisation: ${lead.organisation_name || ''}`,
-      `Website: https://agrowlink.in`,
-      `Email: ${creds.email}`,
-      `Password: ${creds.password}`,
-      `Role: ${creds.role}`,
-      `(No email verification needed — you can log in directly.)`,
-    ]
-      .filter(Boolean)
-      .join('\n');
+      `Website: https://agrowlink.in/#/login`,
+    ];
+    if (creds.isPhoneOnly) {
+      lines.push(`Mobile Number: ${creds.phone || cleanPhone10(lead.phone)}`);
+      lines.push(`Password: ${creds.password}`);
+      lines.push(`Role: ${creds.role}`);
+      lines.push(`(Log in with your 10-digit mobile number & password — no email needed!)`);
+    } else {
+      lines.push(`Email: ${creds.email}`);
+      if (creds.phone) lines.push(`Mobile Number: ${creds.phone}`);
+      lines.push(`Password: ${creds.password}`);
+      lines.push(`Role: ${creds.role}`);
+      lines.push(
+        creds.phone
+          ? `(You can log in using either your email or mobile number + password — no email verification needed!)`
+          : `(No email verification needed — you can log in directly.)`
+      );
+    }
+    return lines.filter(Boolean).join('\n');
   };
 
   const handleCopyCredentials = async () => {
@@ -162,7 +201,7 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
     } catch {
-      setError('Could not copy automatically. Please copy the email and password manually.');
+      setError('Could not copy automatically. Please copy the details manually.');
     }
   };
 
@@ -170,11 +209,27 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
     e.preventDefault();
     setError('');
     setInfoNotice('');
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setError('Please enter a valid email address.');
-      return;
+
+    const isPhoneOnly = loginType === 'phone';
+    const cleanEmail = isPhoneOnly ? '' : email.trim().toLowerCase();
+    const cleanPhone = cleanPhone10(phone);
+
+    if (isPhoneOnly) {
+      if (cleanPhone.length !== 10) {
+        setError('Please enter a valid 10-digit mobile number.');
+        return;
+      }
+    } else {
+      if (!cleanEmail || !cleanEmail.includes('@')) {
+        setError('Please enter a valid email address (or switch to Phone Only).');
+        return;
+      }
+      if (phone.trim() && cleanPhone.length !== 10) {
+        setError('Mobile number must be 10 digits (or leave it empty).');
+        return;
+      }
     }
+
     if (!password || password.length < 6) {
       setError('Password must be at least 6 characters.');
       return;
@@ -185,11 +240,12 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
       const { data, error: fnError } = await supabase.functions.invoke('admin-create-user', {
         body: {
           action: 'create',
+          phoneOnly: isPhoneOnly,
           leadId: lead.id,
           email: cleanEmail,
+          phone: cleanPhone,
           password,
           name: lead.contact_name || lead.contact_person || lead.organisation_name || 'AgrowLink Partner',
-          phone: lead.phone || '',
           companyName: lead.organisation_name || '',
           state: lead.state || '',
           district: lead.district || '',
@@ -200,27 +256,47 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
       });
 
       if (fnError) {
-        const msg = await extractFunctionError(fnError, 'Could not create login account.');
-        if (msg.toLowerCase().includes('already exists')) {
-          setEmail(cleanEmail);
-          setInfoNotice('This email already has a login account. Set a new password below to reset and share.');
+        const errBody = await extractFunctionError(fnError, 'Could not create login account.');
+        const msg = errBody?.error || 'Could not create login account.';
+        if (errBody?.code === 'EMAIL_EXISTS' || errBody?.code === 'PHONE_EXISTS' || msg.toLowerCase().includes('already exists')) {
+          if (errBody?.isPhoneOnly) {
+            setEmail('');
+          } else if (errBody?.email && !isPlaceholderPhoneEmail(errBody.email)) {
+            setEmail(errBody.email);
+          }
+          if (errBody?.phone) setPhone(cleanPhone10(errBody.phone));
+          setLoginType(errBody?.isPhoneOnly ? 'phone' : loginType);
+          setInfoNotice(msg);
           setMode('reset');
           return;
         }
         throw new Error(msg);
       }
+
       if (data?.error) {
-        if (data.code === 'EMAIL_EXISTS' || data.error.toLowerCase().includes('already exists')) {
-          setEmail(cleanEmail);
-          setInfoNotice('This email already has a login account. Set a new password below to reset and share.');
+        if (data.code === 'EMAIL_EXISTS' || data.code === 'PHONE_EXISTS' || data.error.toLowerCase().includes('already exists')) {
+          if (data?.isPhoneOnly) {
+            setEmail('');
+          } else if (data?.email && !isPlaceholderPhoneEmail(data.email)) {
+            setEmail(data.email);
+          }
+          if (data?.phone) setPhone(cleanPhone10(data.phone));
+          setLoginType(data?.isPhoneOnly ? 'phone' : loginType);
+          setInfoNotice(data.error);
           setMode('reset');
           return;
         }
         throw new Error(data.error);
       }
 
+      const finalPhoneOnly = Boolean(data?.isPhoneOnly || isPhoneOnly);
+      const finalEmail = data?.email || cleanEmail;
+      const finalPhone = cleanPhone10(data?.phone || cleanPhone);
+
       setCredentials({
-        email: cleanEmail,
+        email: finalEmail,
+        phone: finalPhone,
+        isPhoneOnly: finalPhoneOnly,
         password,
         role,
         kycStatus,
@@ -228,13 +304,18 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
       });
       setInfoNotice(
         data?.savedForShare === false
-          ? 'Login created! Run the admin_issued_credentials SQL in Supabase to save passwords for future viewing.'
-          : 'Login created and saved! Email is auto-confirmed — ready to share.'
+          ? 'Login created! Run admin_issued_credentials SQL in Supabase to save passwords for future viewing.'
+          : finalPhoneOnly
+            ? 'Phone login created! User can log in using their 10-digit mobile number & password.'
+            : finalPhone
+              ? 'Login created! User can log in using either Email or Mobile Number + password.'
+              : 'Login created and saved! Email is auto-confirmed — ready to share.'
       );
       setMode('share');
-      if (onCreated) onCreated(lead.id, cleanEmail, false);
+      // Only pass a real email to parent state (never expose internal @phone.agrowlink.in)
+      onCreated?.(lead.id, finalPhoneOnly ? '' : finalEmail, false, finalPhone);
     } catch (err) {
-      setError(err?.message || 'Failed to create login. Make sure the admin-create-user Edge Function is deployed.');
+      setError(err?.message || 'Failed to create login. Make sure the admin-create-user Edge Function is updated.');
     } finally {
       setSaving(false);
     }
@@ -245,8 +326,10 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
     setError('');
     setInfoNotice('');
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setError('Please enter a valid email address.');
+    const cleanPhone = cleanPhone10(phone);
+
+    if (!cleanEmail && cleanPhone.length !== 10) {
+      setError('Please provide an email address or 10-digit mobile number.');
       return;
     }
     if (!password || password.length < 6) {
@@ -261,20 +344,28 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
           action: 'reset_password',
           leadId: lead.id,
           email: cleanEmail,
+          phone: cleanPhone,
           password,
           role,
         },
       });
 
       if (fnError) {
-        throw new Error(await extractFunctionError(fnError, 'Could not reset password.'));
+        const errBody = await extractFunctionError(fnError, 'Could not reset password.');
+        throw new Error(errBody?.error || 'Could not reset password.');
       }
       if (data?.error) {
         throw new Error(data.error);
       }
 
+      const finalPhoneOnly = Boolean(data?.isPhoneOnly || isPlaceholderPhoneEmail(data?.email));
+      const finalEmail = data?.email || cleanEmail;
+      const finalPhone = cleanPhone10(data?.phone || cleanPhone);
+
       setCredentials({
-        email: data?.email || cleanEmail,
+        email: finalEmail,
+        phone: finalPhone,
+        isPhoneOnly: finalPhoneOnly,
         password,
         role: data?.role || role,
         kycStatus: data?.kycStatus || kycStatus,
@@ -282,11 +373,11 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
       });
       setInfoNotice(
         data?.savedForShare === false
-          ? 'Password updated! Run the admin_issued_credentials SQL in Supabase to save it for future viewing.'
+          ? 'Password updated! Run admin_issued_credentials SQL in Supabase to save it for future viewing.'
           : 'Password updated and saved! You can copy & share it anytime.'
       );
       setMode('share');
-      if (onCreated) onCreated(lead.id, cleanEmail, true);
+      onCreated?.(lead.id, finalPhoneOnly ? '' : finalEmail, true, finalPhone);
     } catch (err) {
       setError(err?.message || 'Failed to reset password.');
     } finally {
@@ -294,7 +385,8 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
     }
   };
 
-  const whatsappUrl = credentials ? buildWhatsAppUrl(lead.phone, getShareText(credentials)) : null;
+  const whatsappTargetPhone = credentials?.phone || phone || lead.phone;
+  const whatsappUrl = credentials ? buildWhatsAppUrl(whatsappTargetPhone, getShareText(credentials)) : null;
   const headerTitle =
     mode === 'share'
       ? 'Credentials & Share'
@@ -371,10 +463,20 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
             )}
 
             <div className="p-4 rounded-2xl bg-[#F8FAF8] border border-[#E5EDE8] space-y-2 text-xs">
-              <div className="flex justify-between items-center gap-2">
-                <span className="text-[#566861] shrink-0">Email:</span>
-                <span className="font-mono font-bold text-[#0B3326] break-all text-right">{credentials.email}</span>
-              </div>
+              {!credentials.isPhoneOnly && (
+                <div className="flex justify-between items-center gap-2">
+                  <span className="text-[#566861] shrink-0">Email:</span>
+                  <span className="font-mono font-bold text-[#0B3326] break-all text-right">{credentials.email}</span>
+                </div>
+              )}
+              {(credentials.phone || credentials.isPhoneOnly) && (
+                <div className="flex justify-between items-center gap-2">
+                  <span className="text-[#566861] shrink-0">Mobile Number:</span>
+                  <span className="font-mono font-bold text-[#0B3326]">
+                    {credentials.phone || cleanPhone10(lead.phone)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between items-center gap-2">
                 <span className="text-[#566861] shrink-0">Password:</span>
                 <div className="flex items-center gap-1.5">
@@ -390,6 +492,16 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
                     {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
                 </div>
+              </div>
+              <div className="flex justify-between items-center gap-2">
+                <span className="text-[#566861] shrink-0">Login Method:</span>
+                <span className="font-bold text-emerald-700">
+                  {credentials.isPhoneOnly
+                    ? 'Mobile Number Only'
+                    : credentials.phone
+                      ? 'Email or Mobile'
+                      : 'Email'}
+                </span>
               </div>
               <div className="flex justify-between items-center gap-2">
                 <span className="text-[#566861] shrink-0">Role:</span>
@@ -426,12 +538,7 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
                   <span>Share WhatsApp</span>
                 </a>
               ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={onClose}
-                  className="w-full justify-center cursor-pointer"
-                >
+                <Button variant="outline" size="sm" onClick={onClose} className="w-full justify-center cursor-pointer">
                   Done
                 </Button>
               )}
@@ -480,11 +587,13 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
             )}
 
             <div className="space-y-1">
-              <label className="text-xs font-bold text-[#14211D]">Account Email</label>
+              <label className="text-xs font-bold text-[#14211D]">
+                {loginType === 'phone' || (!email && phone) ? 'Account Mobile Number' : 'Account Email'}
+              </label>
               <input
-                type="email"
+                type="text"
                 readOnly
-                value={email}
+                value={email || phone}
                 className="w-full px-3 py-2.5 rounded-xl bg-slate-100 border border-[#E5EDE8] text-xs font-mono font-bold text-[#566861]"
               />
             </div>
@@ -550,17 +659,82 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
               </div>
             )}
 
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-[#14211D]">Login Email *</label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="partner@company.com"
-                className="w-full px-3 py-2.5 rounded-xl bg-[#F8FAF8] border border-[#E5EDE8] text-xs font-medium text-[#14211D] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
-              />
+            {/* Login Method Toggle */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F2F6F4] border border-[#E5EDE8]">
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginType('email');
+                  setError('');
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  loginType === 'email'
+                    ? 'bg-[#0B3326] text-white shadow-xs'
+                    : 'text-[#566861] hover:text-[#0B3326]'
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>Email + Phone</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginType('phone');
+                  setError('');
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  loginType === 'phone'
+                    ? 'bg-[#0B3326] text-white shadow-xs'
+                    : 'text-[#566861] hover:text-[#0B3326]'
+                }`}
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>Phone Only</span>
+              </button>
             </div>
+
+            {loginType === 'email' ? (
+              <>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[#14211D]">Login Email *</label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="partner@company.com"
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F8FAF8] border border-[#E5EDE8] text-xs font-medium text-[#14211D] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[#14211D]">
+                    Mobile Number <span className="font-normal text-[#566861]">(optional — lets user log in with phone too)</span>
+                  </label>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    placeholder="10-digit mobile number"
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F8FAF8] border border-[#E5EDE8] text-xs font-mono font-bold text-[#14211D] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#14211D]">Mobile Number (10 digits) *</label>
+                <input
+                  type="tel"
+                  required
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  placeholder="e.g., 9666850240"
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#F8FAF8] border border-[#E5EDE8] text-xs font-mono font-bold text-[#14211D] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
+                />
+                <p className="text-[10px] text-[#566861]">
+                  No email needed — user logs in using this 10-digit mobile number + password.
+                </p>
+              </div>
+            )}
 
             <div className="space-y-1">
               <label className="text-xs font-bold text-[#14211D]">Password *</label>
@@ -614,7 +788,15 @@ export default function CreateLeadLoginModal({ isOpen, lead, onClose, onCreated 
             </div>
 
             <p className="text-[11px] text-[#566861] bg-[#EBF5F0] border border-[#10B981]/30 rounded-xl px-3 py-2">
-              Email verification will be <strong>skipped automatically</strong>, the lead will be marked <strong>Onboarded</strong>, and credentials will be saved for quick <strong>Copy &amp; Share</strong>.
+              {loginType === 'phone' ? (
+                <>
+                  <strong>Phone-only login:</strong> User signs in immediately using their <strong>10-digit mobile number + password</strong>. Saved for quick <strong>Copy &amp; Share</strong>.
+                </>
+              ) : (
+                <>
+                  Email verification is <strong>skipped automatically</strong>. If a mobile number is entered, the user can sign in with <strong>either Email or Mobile Number</strong>.
+                </>
+              )}
             </p>
 
             <div className="flex items-center justify-end gap-2 pt-1">

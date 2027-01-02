@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Supabase Edge Function: Admin Direct User Creation, Password Reset & Credential Lookup
+// Supports BOTH Email+Phone logins AND Phone-Only logins (for rural farmers without email).
 // Strictly verifies the caller is an authenticated Admin before using the Service Role key.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
@@ -16,6 +17,8 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
+
+const PHONE_EMAIL_DOMAIN = "phone.agrowlink.in";
 
 function jsonResponse(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -34,19 +37,35 @@ function normalizeRole(rawRole: string): string {
   return "farmer";
 }
 
+function cleanIndianPhone(raw: unknown): string {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (digits.length < 10) return "";
+  return digits.slice(-10);
+}
+
+function isPlaceholderPhoneEmail(email: unknown): boolean {
+  return new RegExp(`^\\d{10}@${PHONE_EMAIL_DOMAIN.replace(/\./g, "\\.")}$`, "i").test(
+    String(email || "").trim()
+  );
+}
+
 async function findUserByEmail(supabaseAdmin: any, email: string) {
-  // Fast lookup via profiles table first
   const { data: prof } = await supabaseAdmin
     .from("profiles")
-    .select("id, email, role, kyc_status")
+    .select("id, email, phone, role, kyc_status")
     .ilike("email", email)
     .maybeSingle();
 
   if (prof?.id) {
-    return { id: prof.id, email: prof.email || email, role: prof.role || "farmer", kycStatus: prof.kyc_status || "pending" };
+    return {
+      id: prof.id,
+      email: prof.email || email,
+      phone: cleanIndianPhone(prof.phone),
+      role: prof.role || "farmer",
+      kycStatus: prof.kyc_status || "pending",
+    };
   }
 
-  // Fallback: scan Supabase Auth users pages (up to 10 pages x 1000)
   for (let page = 1; page <= 10; page++) {
     const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 1000 });
     if (error || !data?.users?.length) break;
@@ -55,11 +74,43 @@ async function findUserByEmail(supabaseAdmin: any, email: string) {
       return {
         id: match.id,
         email: match.email || email,
+        phone: cleanIndianPhone(match.user_metadata?.phone),
         role: normalizeRole(match.user_metadata?.role || "farmer"),
         kycStatus: "pending",
       };
     }
     if (data.users.length < 1000) break;
+  }
+
+  return null;
+}
+
+async function findUserByPhone(supabaseAdmin: any, phone10: string) {
+  if (!phone10 || phone10.length !== 10) return null;
+
+  // 1. Check synthetic phone auth email directly (fastest exact hit)
+  const syntheticEmail = `${phone10}@${PHONE_EMAIL_DOMAIN}`;
+  const bySynthetic = await findUserByEmail(supabaseAdmin, syntheticEmail);
+  if (bySynthetic) return bySynthetic;
+
+  // 2. Check profiles whose stored phone ends with those 10 digits
+  const { data: candidates } = await supabaseAdmin
+    .from("profiles")
+    .select("id, email, phone, role, kyc_status")
+    .ilike("phone", `%${phone10}%`)
+    .limit(10);
+
+  if (Array.isArray(candidates)) {
+    const exact = candidates.find((p: any) => cleanIndianPhone(p.phone) === phone10);
+    if (exact?.id) {
+      return {
+        id: exact.id,
+        email: exact.email || "",
+        phone: phone10,
+        role: exact.role || "farmer",
+        kycStatus: exact.kyc_status || "pending",
+      };
+    }
   }
 
   return null;
@@ -114,7 +165,10 @@ serve(async (req) => {
     // 3. Parse request body & route by action
     const body = await req.json();
     const action = String(body.action || "create").toLowerCase();
-    const email = String(body.email || "").trim().toLowerCase();
+    const rawEmail = String(body.email || "").trim().toLowerCase();
+    const rawPhone = String(body.phone || "").trim();
+    const phone10 = cleanIndianPhone(rawPhone);
+    const phoneOnly = Boolean(body.phoneOnly);
     const leadId = body.leadId ? String(body.leadId) : null;
     const nowIso = new Date().toISOString();
 
@@ -122,35 +176,57 @@ serve(async (req) => {
     // ACTION: GET SAVED TEMPORARY CREDENTIALS (Admin only)
     // ------------------------------------------------------------------------
     if (action === "get_credentials") {
-      let query = supabaseAdmin
-        .from("admin_issued_credentials")
-        .select("lead_id, user_id, email, temp_password, role, kyc_status, created_at, updated_at");
-
+      let saved = null;
       if (leadId) {
-        query = query.eq("lead_id", leadId);
-      } else if (email) {
-        query = query.ilike("email", email);
-      } else {
-        return jsonResponse({ found: false, accountExists: false });
+        const { data } = await supabaseAdmin
+          .from("admin_issued_credentials")
+          .select("lead_id, user_id, email, temp_password, role, kyc_status, created_at, updated_at")
+          .eq("lead_id", leadId)
+          .maybeSingle();
+        saved = data || null;
       }
-
-      const { data: saved, error: savedErr } = await query.maybeSingle();
-      if (savedErr) {
-        console.warn("Credential lookup warning:", savedErr);
+      if (!saved && rawEmail) {
+        const { data } = await supabaseAdmin
+          .from("admin_issued_credentials")
+          .select("lead_id, user_id, email, temp_password, role, kyc_status, created_at, updated_at")
+          .ilike("email", rawEmail)
+          .maybeSingle();
+        saved = data || null;
+      }
+      if (!saved && phone10) {
+        const { data } = await supabaseAdmin
+          .from("admin_issued_credentials")
+          .select("lead_id, user_id, email, temp_password, role, kyc_status, created_at, updated_at")
+          .ilike("email", `${phone10}@${PHONE_EMAIL_DOMAIN}`)
+          .maybeSingle();
+        saved = data || null;
       }
 
       let accountExists = Boolean(saved?.user_id);
       let existingRole = saved?.role || null;
       let existingKyc = saved?.kyc_status || null;
-      let existingEmail = saved?.email || email || "";
+      let existingEmail = saved?.email || rawEmail || "";
+      let existingPhone = phone10;
 
-      if (!accountExists && email) {
-        const foundUser = await findUserByEmail(supabaseAdmin, email);
+      if (!accountExists && rawEmail) {
+        const foundUser = await findUserByEmail(supabaseAdmin, rawEmail);
         if (foundUser) {
           accountExists = true;
           existingEmail = foundUser.email;
+          existingPhone = foundUser.phone || existingPhone;
           existingRole = existingRole || foundUser.role;
           existingKyc = existingKyc || foundUser.kycStatus;
+        }
+      }
+
+      if (!accountExists && phone10) {
+        const foundByPhone = await findUserByPhone(supabaseAdmin, phone10);
+        if (foundByPhone) {
+          accountExists = true;
+          existingEmail = foundByPhone.email;
+          existingPhone = foundByPhone.phone || existingPhone;
+          existingRole = existingRole || foundByPhone.role;
+          existingKyc = existingKyc || foundByPhone.kycStatus;
         }
       }
 
@@ -158,6 +234,8 @@ serve(async (req) => {
         found: Boolean(saved?.temp_password),
         accountExists,
         email: existingEmail,
+        phone: existingPhone,
+        isPhoneOnly: isPlaceholderPhoneEmail(existingEmail),
         password: saved?.temp_password || null,
         role: existingRole,
         kycStatus: existingKyc,
@@ -166,20 +244,27 @@ serve(async (req) => {
     }
 
     // ------------------------------------------------------------------------
-    // ACTION: RESET PASSWORD FOR EXISTING ACCOUNT (Admin only)
+    // ACTION: RESET PASSWORD FOR EXISTING ACCOUNT (Email OR Phone)
     // ------------------------------------------------------------------------
     if (action === "reset_password") {
-      const password = String(body.password || "");
-      if (!email || !email.includes("@")) {
-        return jsonResponse({ error: "Please provide a valid email address." }, 400);
+      const password = String(body.password || "").trim();
+      if (!rawEmail && !phone10) {
+        return jsonResponse({ error: "Please provide a valid email address or 10-digit mobile number." }, 400);
       }
       if (password.length < 6) {
         return jsonResponse({ error: "Password must be at least 6 characters long." }, 400);
       }
 
-      const targetUser = await findUserByEmail(supabaseAdmin, email);
+      let targetUser = null;
+      if (rawEmail && rawEmail.includes("@")) {
+        targetUser = await findUserByEmail(supabaseAdmin, rawEmail);
+      }
+      if (!targetUser && phone10) {
+        targetUser = await findUserByPhone(supabaseAdmin, phone10);
+      }
+
       if (!targetUser) {
-        return jsonResponse({ error: "No Auth account found for this email. Use Create Login instead." }, 404);
+        return jsonResponse({ error: "No Auth account found for this email/phone. Use Create Login instead." }, 404);
       }
 
       const { error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(targetUser.id, {
@@ -191,13 +276,17 @@ serve(async (req) => {
         return jsonResponse({ error: updateErr.message || "Failed to update password." }, 400);
       }
 
-      // Save updated temporary password for quick admin sharing (non-fatal if table not yet created)
-      const credKey = leadId || `email:${email}`;
+      const effectiveEmail = targetUser.email || rawEmail;
+      const effectivePhone = targetUser.phone || phone10;
+      const placeholder = isPlaceholderPhoneEmail(effectiveEmail);
+
+      // Save updated temporary password for quick admin sharing
+      const credKey = leadId || (placeholder ? `phone:${effectivePhone}` : `email:${effectiveEmail}`);
       const { error: credErr } = await supabaseAdmin.from("admin_issued_credentials").upsert(
         {
           lead_id: credKey,
           user_id: targetUser.id,
-          email: targetUser.email || email,
+          email: effectiveEmail,
           temp_password: password,
           role: targetUser.role || normalizeRole(body.role || "farmer"),
           kyc_status: targetUser.kycStatus || "pending",
@@ -211,16 +300,20 @@ serve(async (req) => {
       }
 
       if (leadId) {
-        await supabaseAdmin
-          .from("directory_leads")
-          .update({ onboarding_status: "onboarded", updated_at: nowIso })
-          .eq("id", leadId);
+        const leadUpdate: Record<string, unknown> = {
+          onboarding_status: "onboarded",
+          updated_at: nowIso,
+        };
+        if (effectivePhone) leadUpdate.phone = effectivePhone;
+        await supabaseAdmin.from("directory_leads").update(leadUpdate).eq("id", leadId);
       }
 
       return jsonResponse({
         success: true,
         userId: targetUser.id,
-        email: targetUser.email || email,
+        email: effectiveEmail,
+        phone: effectivePhone,
+        isPhoneOnly: placeholder,
         password,
         role: targetUser.role || normalizeRole(body.role || "farmer"),
         kycStatus: targetUser.kycStatus || "pending",
@@ -231,11 +324,10 @@ serve(async (req) => {
     }
 
     // ------------------------------------------------------------------------
-    // ACTION: CREATE NEW ACCOUNT (Default, email auto-confirmed)
+    // ACTION: CREATE NEW ACCOUNT (Supports BOTH Email+Phone AND Phone-Only)
     // ------------------------------------------------------------------------
-    const password = String(body.password || "");
+    const password = String(body.password || "").trim();
     const name = String(body.name || "").trim();
-    const phone = String(body.phone || "").trim();
     const companyName = String(body.companyName || name || "").trim();
     const state = String(body.state || "").trim();
     const district = String(body.district || "").trim();
@@ -243,22 +335,49 @@ serve(async (req) => {
     const role = normalizeRole(body.role || "farmer");
     const kycStatus = body.kycStatus === "verified" ? "verified" : "pending";
 
-    if (!email || !email.includes("@")) {
-      return jsonResponse({ error: "Please enter a valid email address." }, 400);
-    }
     if (password.length < 6) {
       return jsonResponse({ error: "Password must be at least 6 characters long." }, 400);
     }
 
+    let authEmail = rawEmail;
+    let isPhoneLogin = false;
+
+    if (phoneOnly || !authEmail) {
+      if (phone10.length !== 10) {
+        return jsonResponse({ error: "Please enter a valid 10-digit mobile number." }, 400);
+      }
+      // Prevent duplicate account for the same 10-digit mobile number
+      const existingByPhone = await findUserByPhone(supabaseAdmin, phone10);
+      if (existingByPhone) {
+        return jsonResponse(
+          {
+            error: "An account with this mobile number already exists. Use Reset Password instead.",
+            code: "PHONE_EXISTS",
+            email: existingByPhone.email,
+            phone: phone10,
+            isPhoneOnly: isPlaceholderPhoneEmail(existingByPhone.email),
+          },
+          409
+        );
+      }
+      authEmail = `${phone10}@${PHONE_EMAIL_DOMAIN}`;
+      isPhoneLogin = true;
+    } else if (!authEmail.includes("@")) {
+      return jsonResponse({ error: "Please enter a valid email address." }, 400);
+    }
+
+    const storedPhone = phone10 || rawPhone;
+
     const { data: created, error: createErr } = await supabaseAdmin.auth.admin.createUser({
-      email,
+      email: authEmail,
       password,
       email_confirm: true,
       user_metadata: {
         name: name || companyName || "AgrowLink Partner",
         role,
-        phone,
+        phone: storedPhone,
         company_name: companyName,
+        phone_only_login: isPhoneLogin,
         created_by_admin: authData.user.id,
       },
     });
@@ -266,20 +385,31 @@ serve(async (req) => {
     if (createErr || !created?.user) {
       const msg = createErr?.message || "Failed to create login account.";
       if (msg.toLowerCase().includes("already") || msg.toLowerCase().includes("registered")) {
-        return jsonResponse({ error: "An account with this email already exists. Use Reset Password instead.", code: "EMAIL_EXISTS" }, 409);
+        return jsonResponse(
+          {
+            error: isPhoneLogin
+              ? "An account with this mobile number already exists. Use Reset Password instead."
+              : "An account with this email already exists. Use Reset Password instead.",
+            code: isPhoneLogin ? "PHONE_EXISTS" : "EMAIL_EXISTS",
+            email: authEmail,
+            phone: storedPhone,
+            isPhoneOnly: isPhoneLogin,
+          },
+          409
+        );
       }
       return jsonResponse({ error: msg }, 400);
     }
 
     const newUserId = created.user.id;
 
-    // Upsert profile row
+    // Upsert profile row (phone stored as clean 10 digits so authenticate_phone_credentials matches)
     const { error: profErr } = await supabaseAdmin.from("profiles").upsert(
       {
         id: newUserId,
-        email,
+        email: authEmail,
         name: name || companyName || "AgrowLink Partner",
-        phone,
+        phone: storedPhone,
         role,
         company_name: companyName,
         state,
@@ -292,6 +422,7 @@ serve(async (req) => {
           createdByAdmin: authData.user.id,
           createdFromDirectoryLeadId: leadId,
           emailAutoConfirmed: true,
+          phoneOnlyLogin: isPhoneLogin,
         },
       },
       { onConflict: "id" }
@@ -300,13 +431,13 @@ serve(async (req) => {
       console.warn("Profile upsert warning:", profErr);
     }
 
-    // Store issued temporary password in admin-only table (non-fatal if table not yet created)
-    const credKey = leadId || `email:${email}`;
+    // Store issued temporary password in admin-only table
+    const credKey = leadId || (isPhoneLogin ? `phone:${phone10}` : `email:${authEmail}`);
     const { error: credErr } = await supabaseAdmin.from("admin_issued_credentials").upsert(
       {
         lead_id: credKey,
         user_id: newUserId,
-        email,
+        email: authEmail,
         temp_password: password,
         role,
         kyc_status: kycStatus,
@@ -320,17 +451,19 @@ serve(async (req) => {
       console.warn("Saved credential upsert warning:", credErr);
     }
 
-    // Mark directory lead as onboarded if leadId provided
+    // Mark directory lead as onboarded WITHOUT polluting directory_leads.email with synthetic @phone.agrowlink.in
     if (leadId) {
+      const leadUpdate: Record<string, unknown> = {
+        onboarding_status: "onboarded",
+        updated_at: nowIso,
+      };
+      if (!isPhoneLogin) leadUpdate.email = authEmail;
+      if (storedPhone) leadUpdate.phone = storedPhone;
+      if (address) leadUpdate.address = address;
+
       const { error: leadErr } = await supabaseAdmin
         .from("directory_leads")
-        .update({
-          onboarding_status: "onboarded",
-          email,
-          phone: phone || undefined,
-          address: address || undefined,
-          updated_at: nowIso,
-        })
+        .update(leadUpdate)
         .eq("id", leadId);
 
       if (leadErr) {
@@ -341,13 +474,17 @@ serve(async (req) => {
     return jsonResponse({
       success: true,
       userId: newUserId,
-      email,
+      email: authEmail,
+      phone: storedPhone,
+      isPhoneOnly: isPhoneLogin,
       password,
       role,
       kycStatus,
       savedForShare: !credErr,
       updatedAt: nowIso,
-      message: "Account created and email auto-confirmed. User can log in immediately.",
+      message: isPhoneLogin
+        ? "Phone login created! User can sign in with their 10-digit mobile number and password."
+        : "Account created and email auto-confirmed. User can log in with email or mobile number.",
     });
   } catch (err) {
     return jsonResponse({ error: err?.message || "Unexpected server error" }, 500);
