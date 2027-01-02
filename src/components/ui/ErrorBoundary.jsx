@@ -15,24 +15,30 @@ export default class ErrorBoundary extends React.Component {
   componentDidCatch(error, errorInfo) {
     console.error('AgrowLink Render Error caught by boundary:', error, errorInfo);
     const msg = String(error?.message || '');
-    if (
+    const stack = String(error?.stack || '');
+    const isChunkOrLazyError =
       msg.includes('Failed to fetch dynamically imported module') ||
-      msg.includes('Importing a module script failed')
-    ) {
+      msg.includes('Importing a module script failed') ||
+      (msg.includes("reading 'default'") && (stack.includes('vendor-react') || stack.includes('lazy')));
+    if (isChunkOrLazyError) {
       try {
-        if (!sessionStorage.getItem('agrolnk_chunk_reloaded')) {
-          sessionStorage.setItem('agrolnk_chunk_reloaded', '1');
+        const key = 'agrolnk_chunk_reload_at';
+        const last = Number(sessionStorage.getItem(key) || '0');
+        if (Date.now() - last > 15000) {
+          sessionStorage.setItem(key, String(Date.now()));
           window.location.reload();
           return;
         }
-      } catch {}
+      } catch {
+        window.location.reload();
+        return;
+      }
     }
     this.setState({ errorInfo });
   }
 
   handleReset = () => {
     this.setState({ hasError: false, error: null });
-    window.location.hash = '#/dashboard';
     window.location.reload();
   };
 
